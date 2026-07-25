@@ -31,6 +31,51 @@ def get_db():
 # Preset Policies
 PRESET_POLICIES = [
     {
+        "name": "Increase GST on luxury goods by 10%",
+        "description": "Impose a 10% Goods and Services Tax surcharge on luxury vehicles, high-end electronics, and premium hospitality services.",
+        "params": {
+            "description": "Increase GST on luxury goods by 10%",
+            "increase_pct": 10.0
+        }
+    },
+    {
+        "name": "Ban private vehicles in city centers on Sundays",
+        "description": "Restrict private cars and two-wheelers in central commercial wards on Sundays to promote public transit, walking, and reduce urban pollution.",
+        "params": {
+            "description": "Ban private vehicles in city centers on Sundays"
+        }
+    },
+    {
+        "name": "Provide ₹2,000 monthly unemployment allowance",
+        "description": "Provide a direct state cash transfer of ₹2,000 per month to registered unemployed youth and low-income job seekers.",
+        "params": {
+            "description": "Provide ₹2,000 monthly unemployment allowance",
+            "monthly_transfer": 2000.0
+        }
+    },
+    {
+        "name": "Make military service compulsory",
+        "description": "Enforce mandatory 12-month national defense or civil defense service for all citizens graduating from high school or university.",
+        "params": {
+            "description": "Make military service compulsory"
+        }
+    },
+    {
+        "name": "Reduce electricity subsidy by 20%",
+        "description": "Reduce state electricity tariff subsidies by 20% to cut state utility debt and encourage commercial power conservation.",
+        "params": {
+            "description": "Reduce electricity subsidy by 20%",
+            "tariff_increase_pct": 20.0
+        }
+    },
+    {
+        "name": "Introduce a four-day work week",
+        "description": "Implement a mandatory four-day work week (32-40 compressed hours) across corporate offices and industrial white-collar sectors.",
+        "params": {
+            "description": "Introduce a four-day work week"
+        }
+    },
+    {
         "name": "Universal Basic Income",
         "description": "Provide a flat monthly cash transfer to all citizens, funded by a surcharge on high earners.",
         "params": {

@@ -122,7 +122,12 @@ OCCUPATIONS = [
     {"title": "Tech Startup Founder (Logistics Tech)", "type": "startup", "income": 110000, "expenses": 80000, "savings": 500000, "union": None},
     {"title": "Home Tailoring / Micro-entrepreneur", "type": "tailor", "income": 8000, "expenses": 7500, "savings": 4000, "union": "Self Help Cooperative"},
     {"title": "Minor Forest Produce Gatherer", "type": "forester", "income": 6000, "expenses": 5000, "savings": 2000, "union": "Forest Collectives"},
-    {"title": "Food Delivery Gig Worker", "type": "delivery", "income": 15000, "expenses": 13500, "savings": 8000, "union": "Gig Workers Union"}
+    {"title": "Food Delivery Gig Worker", "type": "delivery", "income": 15000, "expenses": 13500, "savings": 8000, "union": "Gig Workers Union"},
+    {"title": "Factory Floor Supervisor", "type": "factory_supervisor", "income": 42000, "expenses": 32000, "savings": 140000, "union": "Industrial Workers Union"},
+    {"title": "Anganwadi / ASHA Health Worker", "type": "asha_worker", "income": 10500, "expenses": 9000, "savings": 18000, "union": "ASHA Workers Union"},
+    {"title": "Corporate HR Manager", "type": "hr_manager", "income": 125000, "expenses": 85000, "savings": 650000, "union": None},
+    {"title": "Retired Officer / Security Operations Manager", "type": "veteran_officer", "income": 75000, "expenses": 45000, "savings": 850000, "union": "Ex-Servicemen Welfare Association"},
+    {"title": "Handicraft Artisan & E-commerce Seller", "type": "artisan_craft", "income": 28000, "expenses": 21000, "savings": 45000, "union": "Craft Guild Cooperative"}
 ]
 
 LOCATIONS = [
@@ -140,7 +145,7 @@ def generate_society(run_id: int, db: Session):
     """
     agents = []
     
-    # 1. Map the 15 core representative agents from AGENT_PERSONAS
+    # 1. Map the 20 core representative agents from AGENT_PERSONAS
     rep_keys = list(AGENT_PERSONAS.keys())
     rep_mapping = {} # maps core persona key to procedurally generated agent_id
     
@@ -182,10 +187,10 @@ def generate_society(run_id: int, db: Session):
         agents.append(profile)
         db.add(profile)
 
-    # 2. Generate 985 additional agents grouped into families
-    # Total agents target = 1000. Current generated: 15. Remaining: 985.
-    current_agent_num = 16
-    family_counter = 16 # Start family IDs from 16 onwards
+    # 2. Generate 980 additional agents grouped into families
+    # Total agents target = 1000. Current generated: 20. Remaining: 980.
+    current_agent_num = 21
+    family_counter = 21 # Start family IDs from 21 onwards
     
     while current_agent_num <= 1000:
         # Determine family size (1 to 5)

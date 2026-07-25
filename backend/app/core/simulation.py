@@ -3,6 +3,7 @@ import random
 import requests
 import datetime
 import os
+import time
 import numpy as np
 from sqlalchemy.orm import Session
 from app.models import SimulationRun, AgentProfile, NetworkEdge, AgentState, AgentInteraction, SocietalMetrics
@@ -74,7 +75,7 @@ class SimulationRunner:
                 "savings": agent.cash,
                 "is_representative": agent.is_representative
             }
-            shock = PolicyEngine.calculate_impacts(self.policy_name, self.policy_params, agent_dict)
+            shock = PolicyEngine.calculate_impacts(self.policy_name, self.policy_params, agent_dict, self.policy_analysis)
             individual_shocks[agent_id] = shock
 
         # 2. Pool finances at the Family Level
@@ -104,10 +105,21 @@ class SimulationRunner:
                     family_savings=member_savings_share
                 )
 
-        # 3. Agent planning and reflection (LLM for representatives, heuristics for others)
-        representative_agents = [a for a in self.agents.values() if a.is_representative == 1]
-        for agent in self.agents.values():
+        # 3. Agent planning and reflection
+        # Non-representative agents use instant heuristic reflection (<0.01s)
+        non_rep_agents = [a for a in self.agents.values() if a.is_representative != 1]
+        for agent in non_rep_agents:
             agent.plan_and_reflect(step, self.friendly_policy_name, self.policy_params, self.policy_analysis)
+
+        # Representative agents execute LLM calls in parallel with max_workers=4 (matching Semaphore=4)
+        rep_agents = [a for a in self.agents.values() if a.is_representative == 1]
+        import concurrent.futures
+
+        def _reflect_worker(a):
+            a.plan_and_reflect(step, self.friendly_policy_name, self.policy_params, self.policy_analysis)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(_reflect_worker, rep_agents))
 
         # 4. DeGroot Stance Propagation (3 mixing sweeps)
         # Mix approvals based on edge weights and political affinity (homophily)

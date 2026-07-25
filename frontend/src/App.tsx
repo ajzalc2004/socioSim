@@ -19,8 +19,19 @@ export default function App() {
   
   // Simulation play state
   const [isSimulating, setIsSimulating] = useState(false);
+  const [isStepping, setIsStepping] = useState(false);
   const [deploying, setDeploying] = useState(false);
-  const playIntervalRef = useRef<any>(null);
+  
+  const isSimulatingRef = useRef(isSimulating);
+  const isSteppingRef = useRef(false);
+
+  useEffect(() => {
+    isSimulatingRef.current = isSimulating;
+  }, [isSimulating]);
+
+  useEffect(() => {
+    isSteppingRef.current = isStepping;
+  }, [isStepping]);
 
   // Fetch list of all simulations
   const fetchSimulations = (selectFirst: boolean = false) => {
@@ -75,46 +86,58 @@ export default function App() {
     }
   }, [selectedRunId, simulationList]);
 
-  // Clean interval on unmount
+  // Continuous playback loop when isSimulating is true
   useEffect(() => {
-    return () => {
-      if (playIntervalRef.current) clearInterval(playIntervalRef.current);
-    };
-  }, []);
+    let timeoutId: any = null;
 
-  // Trigger continuous run loop
-  useEffect(() => {
-    if (isSimulating) {
-      playIntervalRef.current = setInterval(() => {
-        handleStepSimulation();
-      }, 2500);
-    } else {
-      if (playIntervalRef.current) {
-        clearInterval(playIntervalRef.current);
-        playIntervalRef.current = null;
+    const runLoop = async () => {
+      if (!isSimulatingRef.current || !selectedRunId || isSteppingRef.current) return;
+      
+      await handleStepSimulation();
+      
+      if (isSimulatingRef.current) {
+        timeoutId = setTimeout(runLoop, 600);
       }
+    };
+
+    if (isSimulating && !isStepping) {
+      runLoop();
     }
+
     return () => {
-      if (playIntervalRef.current) clearInterval(playIntervalRef.current);
+      if (timeoutId) clearTimeout(timeoutId);
     };
   }, [isSimulating, selectedRunId]);
 
   // Advance simulation by 1 day
-  const handleStepSimulation = () => {
-    if (!selectedRunId) return;
-    
-    axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/step`)
-      .then(() => {
-        // Refresh runs data (updating step counts) and reload run data
-        axios.get('http://localhost:8000/api/simulations')
-          .then(res => {
-            setSimulationList(res.data);
-          });
-      })
-      .catch(err => {
-        console.error("Step progression error:", err);
-        setIsSimulating(false);
-      });
+  const handleStepSimulation = async () => {
+    if (!selectedRunId || isSteppingRef.current) return;
+    setIsStepping(true);
+    isSteppingRef.current = true;
+
+    try {
+      await axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/step`);
+      
+      // Refresh runs data (updating step counts) and reload run data
+      const listRes = await axios.get('http://localhost:8000/api/simulations');
+      setSimulationList(listRes.data);
+
+      // Fetch fresh metrics, agents, and interactions immediately for real-time UI updates
+      const metricsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/metrics`);
+      setMetrics(metricsRes.data);
+
+      const agentsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agents?representative_only=true`);
+      setAgents(agentsRes.data);
+
+      const interactionsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/interactions`);
+      setInteractions(interactionsRes.data);
+    } catch (err) {
+      console.error("Step progression error:", err);
+      setIsSimulating(false);
+    } finally {
+      setIsStepping(false);
+      isSteppingRef.current = false;
+    }
   };
 
   const handleInjectCrisis = (type: string, desc: string) => {
@@ -135,12 +158,6 @@ export default function App() {
   const handleResetSimulation = () => {
     if (!selectedRunId) return;
     setIsSimulating(false);
-    
-    // Clear playback interval if running
-    if (playIntervalRef.current) {
-      clearInterval(playIntervalRef.current);
-      playIntervalRef.current = null;
-    }
     
     axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/reset`)
       .then(() => {

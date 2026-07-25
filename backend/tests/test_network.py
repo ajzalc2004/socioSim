@@ -34,8 +34,8 @@ def test_society_generation():
     
     # Check that core representative agents exist
     reps = db.query(AgentProfile).filter(AgentProfile.run_id == run.id, AgentProfile.is_representative == 1).all()
-    assert len(reps) == 15
-    print(f"[PASS] Identified {len(reps)} core representative agents.")
+    assert len(reps) == 20
+    print(f"[PASS] Identified {len(reps)} core representative primary agents.")
     
     # Check families
     families_count = len(set([p.family_id for p in profiles]))

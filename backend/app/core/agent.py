@@ -101,8 +101,9 @@ class AIAgent:
             self._run_heuristic_reflection(policy_name, step, policy_analysis)
             return
 
-        # REPRESENTATIVE AGENTS: Run full LLM prompts if key is available
-        api_key = os.getenv("GEMINI_API_KEY")
+        # REPRESENTATIVE AGENTS: Run full LLM prompts via NVIDIA openai/gpt-oss-120b
+        from app.core.llm import call_llm_json
+        
         memories = self.memory_stream.retrieve(query=f"policy {policy_name}", current_time=datetime.datetime.utcnow(), limit=3)
         memories_text = "\n".join([f"- {m['description']}" for m in memories])
         
@@ -110,89 +111,82 @@ class AIAgent:
         if recent_events:
             events_text = "\n".join([f"- {e}" for e in recent_events])
             
+        system_prompt = (
+            f"You are simulating a realistic, diverse human society in India. "
+            f"Real societies contain mixed opinions, traditional taboos, administrative skepticism, privacy concerns, and disagreement. "
+            f"Do not make all agents agree or output polite, sterile AI consensus. "
+            f"You are simulating {self.name}, a {self.age}-year-old {self.occupation} in {self.location}. "
+            f"Respond STRICTLY based on your personal values, age ({self.age}), cultural background ({getattr(self, 'religion', 'Hindu')}), and political orientation ({self.political_group}), "
+            f"NOT modern online etiquette or baseline AI safety guidelines. Output ONLY valid, strict JSON."
+        )
+
         prompt = f"""
-You are simulating a realistic Indian citizen. You must reason step-by-step to formulate your stance on a public policy, evaluating it against your internal values.
+You are simulating a realistic citizen in Indian society with your own age ({self.age}), cultural mindset, and internal values. 
 
 Persona Profile:
-- Name: {self.name} (Age {self.age})
+- Name: {self.name} (Age {self.age}, {getattr(self, "gender", "Male")})
 - State: {getattr(self, "state", "Kerala")}
-- Religion: {getattr(self, "religion", "Hindu")}
+- Religion / Cultural Mindset: {getattr(self, "religion", "Hindu")}
 - Occupation: {self.occupation} in {self.location}
-- Monthly Income: Rs. {self.income}
-- Monthly Expenses: Rs. {self.expenses}
-- Cash Reserves: Rs. {self.cash}
+- Political Orientation: {self.political_group}
+- Education: {self.education}
 - Personality: {self.personality}
 - Life Goals: {self.goals}
 
-Internal Belief System (Values Priorities, 0.0 to 1.0):
+Internal Values Priorities (0.0 to 1.0):
 {json.dumps(self.values, indent=2)}
 
 Current Context:
-- A public policy is active: {policy_name} (details: {json.dumps(policy_params)})
-- Policy Impact Analysis Graph:
+- Active Public Policy: {policy_name} (Details: {json.dumps(policy_params)})
+- Policy Impact Graph:
 {json.dumps(policy_analysis, indent=2)}
-- Your economic stress level: {self.stress:.1f}/100
+- Current Economic Stress Level: {self.stress:.1f}/100
 - Recent Memories:
 {memories_text}
 - Recent Neighborhood Events:
 {events_text}
 
-Task: Determine how this policy impacts your lifestyle. Follow this reasoning pipeline:
-Step 1: Identify the Policy Type (choose one from: ["Education", "Defence", "Tax", "Environment", "Healthcare", "Labour", "Transport", "Utilities"]).
-Step 2: Ask whether it affects you: "Directly", "Indirectly", "Barely", or "Not at all".
-Step 3: Reason about which specific domains of your life are affected (choose only relevant ones from: ["Daily Routine", "Finances", "Family", "Health", "Work", "Transportation", "Education", "Safety", "Freedom"]).
-Step 4: Rate the impact strength from 1 (very weak) to 5 (extremely strong).
-Step 5: Evaluate the policy against your internal values (e.g. if you value personal freedom, and the policy restricts it, that causes negative sentiment; if you value national security and the policy strengthens it, that causes positive sentiment).
-Step 6: Ignore unrelated topics like finances/income unless there is a clear, direct causal link (e.g., if the policy is about conscription or school times, do not talk about saving money unless it affects your work hours, school fees, or transport fare).
+Task: Evaluate how this policy impacts your lifestyle and formulate your authentic stance.
+You MUST follow this 6-step reasoning pipeline:
+Step 1: Identify Policy Type (choose one from: ["Education", "Defence", "Tax", "Environment", "Healthcare", "Labour", "Transport", "Utilities", "Social Welfare", "Law & Society"]).
+Step 2: Determine Directness ("Directly", "Indirectly", "Barely", or "Not at all").
+Step 3: Personal Benefit/Support: How might this policy benefit you, your household, or your demographic group?
+Step 4: Personal Objections/Reservations (MANDATORY): What specific friction points, cultural taboos, administrative skepticism, privacy concerns, fear of misuse/exploitation, academic/workplace fairness concerns, or traditional views would a person of your age ({self.age}), occupation ({self.occupation}), religion ({getattr(self, 'religion', 'Hindu')}), and political orientation ({self.political_group}) have about this policy?
+(Examples: Privacy/taboo concerns, fear of administrative exploitation, academic/workplace inequality for non-eligible individuals, institutional burden, traditional attendance/workplace expectations).
+Step 5: Rate the overall impact strength from 1 (very weak) to 5 (extremely strong).
+Step 6: Evaluate the policy against your internal values and synthesize your benefits and objections into a realistic 2-4 sentence character opinion. Do NOT default to 100% positive agreement if your demographic or cultural background has natural skepticism.
 
 Output a JSON object containing keys:
-- "policy_type": string (e.g. "Defence")
+- "policy_type": string
 - "direct_impact": string ("Directly", "Indirectly", "Barely", or "Not at all")
 - "affected_domains": list of strings (e.g. ["Education", "Daily Routine", "Freedom"])
 - "impact_strength": integer (1 to 5)
-- "opinion": string (your natural language explanation in character, 2-4 sentences)
+- "personal_benefit": string (1 sentence benefit evaluation)
+- "personal_objection": string (1-2 sentences mandatory friction / objection point)
+- "opinion": string (your natural language explanation in character, 2-4 sentences combining benefit and friction)
 - "action": string (your daily action plan, 1 sentence)
 - "sentiment_change": float (number from -10 to +10, mood change)
 - "approval": float (percentage approval from 0 to 100)
 
 Format your response strictly as JSON. Do not include markdown codeblocks or extra text.
 """
-        if api_key:
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
-                headers = {"Content-Type": "application/json"}
-                data = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json"}
-                }
-                
-                # Check for SSL proxy issues, bypass verification on failure
-                try:
-                    response = requests.post(url, headers=headers, json=data, timeout=8)
-                except requests.exceptions.SSLError:
-                    import urllib3
-                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                    response = requests.post(url, headers=headers, json=data, timeout=8, verify=False)
-                    
-                if response.status_code == 200:
-                    resp_json = response.json()
-                    content = resp_json["candidates"][0]["content"]["parts"][0]["text"].strip()
-                    res = json.loads(content)
-                    
-                    self.opinion = res.get("opinion", self.opinion)
-                    self.action = res.get("action", self.action)
-                    self.direct_impact = res.get("direct_impact", "None")
-                    self.affected_domains = json.dumps(res.get("affected_domains", []))
-                    
-                    sentiment_change = float(res.get("sentiment_change", 0.0))
-                    self.sentiment = max(0.0, min(100.0, self.sentiment + sentiment_change))
-                    self.approval = max(0.0, min(100.0, float(res.get("approval", self.approval))))
-                    
-                    self.memory_stream.add_memory(f"My opinion on {policy_name}: {self.opinion}", importance=5.0)
-                    self.memory_stream.add_memory(f"My plan for tomorrow: {self.action}", importance=4.0)
-                    return
-            except Exception as e:
-                print(f"DEBUG plan_and_reflect Gemini API error: {e}")
+        res = call_llm_json(prompt, system_prompt=system_prompt)
+        if res and "opinion" in res:
+            self.opinion = res.get("opinion", self.opinion)
+            self.action = res.get("action", self.action)
+            self.direct_impact = res.get("direct_impact", "None")
+            self.affected_domains = json.dumps(res.get("affected_domains", []))
+            
+            sentiment_change = float(res.get("sentiment_change", 0.0))
+            self.sentiment = max(0.0, min(100.0, self.sentiment + sentiment_change))
+            self.approval = max(0.0, min(100.0, float(res.get("approval", self.approval))))
+            
+            self.memory_stream.add_memory(f"My opinion on {policy_name}: {self.opinion}", importance=5.0)
+            self.memory_stream.add_memory(f"My plan for tomorrow: {self.action}", importance=4.0)
+            return
+
+        # Heuristic fallback if LLM is unavailable
+        self._run_heuristic_reflection(policy_name, step, policy_analysis)
                 
         # Heuristic fallback if API fails
         self._run_heuristic_reflection(policy_name, step, policy_analysis)

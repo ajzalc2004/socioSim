@@ -11,8 +11,8 @@ from app.core.policy_engine import PolicyEngine
 from app.core.agent import AIAgent
 
 def test_personas_loaded():
-    assert len(AGENT_PERSONAS) == 15
-    print("[PASS] Personas loaded successfully.")
+    assert len(AGENT_PERSONAS) == 20
+    print("[PASS] 20 Primary Representative Personas loaded successfully.")
 
 def test_policy_engine_shocks():
     # Test UBI on farmer profile
@@ -24,14 +24,20 @@ def test_policy_engine_shocks():
     assert impact["expense_delta"] == 0.0
     assert impact["approval_delta"] > 50.0  # Farmers should highly approve of UBI cash transfers
     
-    # Test Fuel Subsidy Cut on Auto Driver
+    # Test freeform custom policy input: "Ban private vehicles in city centers on Sundays"
     driver_profile = AGENT_PERSONAS["autodriver_manpreet"]
-    fuel_params = {"reduction_pct": 20.0}
-    fuel_impact = PolicyEngine.calculate_impacts("Fuel Subsidy Reduction", fuel_params, driver_profile)
-    
-    assert fuel_impact["expense_delta"] > 0.0  # Should cause increase in travel costs
-    assert fuel_impact["approval_delta"] < 50.0  # Drivers should oppose fuel price hikes
-    print("[PASS] Policy Engine shock math verified.")
+    custom_policy = "Ban private vehicles in city centers on Sundays"
+    custom_impact = PolicyEngine.calculate_impacts(custom_policy, {"description": custom_policy}, driver_profile)
+    assert custom_impact["approval_delta"] < 50.0 or custom_impact["income_delta"] < 0.0
+
+    # Test freeform custom policy input: "Provide ₹2,000 monthly unemployment allowance"
+    student_profile = AGENT_PERSONAS["student_ananya"]
+    allowance_policy = "Provide ₹2,000 monthly unemployment allowance"
+    allowance_impact = PolicyEngine.calculate_impacts(allowance_policy, {"description": allowance_policy, "monthly_transfer": 2000.0}, student_profile)
+    assert allowance_impact["income_delta"] == 2000.0
+    assert allowance_impact["approval_delta"] > 75.0
+
+    print("[PASS] General Policy Engine interpretation verified across custom policy directives.")
 
 def test_memory_retrieval_formula():
     stream = MemoryStream("test_agent")

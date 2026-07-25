@@ -142,6 +142,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
+      {/* Synthetic Town Representation & Multi-Round Cascade Banner */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 bg-gradient-to-r from-sky-950/40 via-slate-900 to-indigo-950/40 border border-sky-850/50 rounded-xl flex items-center justify-between shadow-md">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-sky-600/20 text-sky-400 border border-sky-500/30 rounded-xl">
+              <Users size={20} />
+            </div>
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider">Synthetic Town Population Model</h3>
+              <p className="text-xs text-sky-300/80 font-mono mt-0.5">
+                <span className="text-white font-bold">1,000 Citizens</span> (20 Primary LLM Reasoning Agents + 980 Statistically Modeled)
+              </p>
+            </div>
+          </div>
+          <span className="hidden sm:inline-block px-2.5 py-1 text-[10px] font-extrabold uppercase bg-sky-500/20 text-sky-300 border border-sky-400/30 rounded-md">
+            Full Simulation
+          </span>
+        </div>
+
+        <div className="p-4 bg-gradient-to-r from-indigo-950/40 via-slate-900 to-purple-950/40 border border-indigo-850/50 rounded-xl flex items-center justify-between shadow-md">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 rounded-xl">
+              <Zap size={20} />
+            </div>
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider">Multi-Round Social Propagation</h3>
+              <p className="text-xs text-indigo-300/80 font-mono mt-0.5">
+                Top-Affected Agents React First &rarr; Views Cascade Across Network Edges
+              </p>
+            </div>
+          </div>
+          <span className="hidden sm:inline-block px-2.5 py-1 text-[10px] font-extrabold uppercase bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 rounded-md">
+            Network Flow
+          </span>
+        </div>
+      </div>
+
+
       {/* Policy Analyzer Structured Impact Graph */}
       {policyAnalysis && (
         <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-xl space-y-4">
