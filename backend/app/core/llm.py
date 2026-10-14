@@ -5,25 +5,78 @@ import re
 import time
 import random
 import threading
+import hashlib
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=True)
+except ImportError:
+    pass
 
 try:
     from json_repair import repair_json
 except ImportError:
     repair_json = None
 
-NVIDIA_API_KEY_DEFAULT = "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"
-GEMINI_API_KEY_DEFAULT = "AIzaSyBfyijCL0ssyajZLIX5-K6wxKaY2QaPIE8"
+GEMINI_API_KEY_DEFAULT = os.getenv("GEMINI_API_KEY", "")
+OLLAMA_BASE_URL_DEFAULT = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_MODEL_DEFAULT = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 
-# Tier 1: NVIDIA NIM Provider Model Hierarchy
-NVIDIA_MODEL_CHAIN = [
-    "nvidia/nemotron-3-super-120b-a12b",
-    "meta/llama-3.3-70b-instruct",
-    "qwen/qwen3-next-80b-a3b-instruct"
-]
+# Asymmetric Concurrency Throttling (Paced requests to stay under 15 RPM free tier ceiling)
+GEMINI_SEMAPHORE = threading.Semaphore(2)   # Cloud concurrency limit (2 parallel calls)
+OLLAMA_SEMAPHORE = threading.Semaphore(1)   # Strict sequential GPU queue (1 parallel call)
 
-# Enforce Concurrent Execution Limits (Semaphore = 4)
-MAX_CONCURRENT_AGENT_CALLS = 4
-NVIDIA_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_AGENT_CALLS)
+# Deterministic In-Memory Response Cache
+RESPONSE_CACHE = {}
+CACHE_LOCK = threading.Lock()
+
+def get_cache_key(prompt: str, system_prompt: str) -> str:
+    combined = f"{system_prompt}|||{prompt}"
+    return hashlib.md5(combined.encode("utf-8")).hexdigest()
+
+def get_cached_response(key: str) -> str:
+    with CACHE_LOCK:
+        return RESPONSE_CACHE.get(key, "")
+
+def set_cached_response(key: str, response: str):
+    if response and response.strip():
+        with CACHE_LOCK:
+            RESPONSE_CACHE[key] = response
+
+# Circuit Breaker Pattern for Primary Cloud Provider
+class CircuitBreaker:
+    def __init__(self, failure_threshold=3, recovery_time=120):
+        self.failure_threshold = failure_threshold
+        self.recovery_time = recovery_time
+        self.failure_count = 0
+        self.state = "CLOSED"  # CLOSED (normal), OPEN (tripped), HALF-OPEN (testing)
+        self.last_failure_time = 0
+        self._lock = threading.Lock()
+
+    def record_failure(self):
+        with self._lock:
+            self.failure_count += 1
+            self.last_failure_time = time.time()
+            if self.failure_count >= self.failure_threshold:
+                if self.state != "OPEN":
+                    print(f"[CIRCUIT BREAKER] Primary Gemini provider tripped ({self.failure_count} consecutive failures)! Routing directly to Local Ollama (qwen3:8b).")
+                self.state = "OPEN"
+
+    def record_success(self):
+        with self._lock:
+            self.failure_count = 0
+            self.state = "CLOSED"
+
+    def is_available(self):
+        with self._lock:
+            if self.state == "OPEN":
+                if time.time() - self.last_failure_time > self.recovery_time:
+                    self.state = "HALF-OPEN"
+                    return True
+                return False
+            return True
+
+gemini_breaker = CircuitBreaker(failure_threshold=3, recovery_time=120)
 
 # Tier 3 Emergency Fallback JSON (Prevents UI freeze if all APIs fail)
 EMERGENCY_MOCK_JSON = {
@@ -37,6 +90,173 @@ EMERGENCY_MOCK_JSON = {
     "approval": 50.0
 }
 
+def call_ollama(
+    prompt: str,
+    system_prompt: str,
+    is_json: bool = False,
+    timeout: float = 45.0
+) -> str:
+    """
+    Invokes local LLM provider via Ollama (ollama run qwen3:8b).
+    Applies Provider-Specific Prompt Adaptation for 8B models.
+    """
+    base_url = os.getenv("OLLAMA_BASE_URL", OLLAMA_BASE_URL_DEFAULT).rstrip("/")
+    model = os.getenv("OLLAMA_MODEL", OLLAMA_MODEL_DEFAULT)
+    req_timeout = (1.5, float(timeout)) if isinstance(timeout, (int, float)) else timeout
+
+    # Provider-Specific Prompt Adaptation: Inject constraints for 8B model stability
+    adapted_sys_prompt = system_prompt
+    if any(m in OLLAMA_MODEL_DEFAULT.lower() for m in ["8b", "llama3", "qwen"]):
+        if "candid" not in adapted_sys_prompt:
+            adapted_sys_prompt += " Be concise, candid, and direct. Avoid generic corporate buzzwords or sterile AI neutrality."
+
+    with OLLAMA_SEMAPHORE:
+        # 1. OpenAI compatibility endpoint
+        try:
+            url = f"{base_url}/v1/chat/completions"
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": adapted_sys_prompt},
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.7
+            }
+            if is_json:
+                payload["response_format"] = {"type": "json_object"}
+
+            response = requests.post(url, json=payload, timeout=req_timeout)
+            if response.status_code == 200:
+                content = response.json().get("choices", [{}])[0].get("message", {}).get("content")
+                if content and content.strip():
+                    return content.strip()
+        except Exception:
+            pass
+
+        # 2. Native Ollama Chat API (/api/chat)
+        try:
+            url = f"{base_url}/api/chat"
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": adapted_sys_prompt},
+                    {"role": "user", "content": prompt}
+                ],
+                "stream": False
+            }
+            if is_json:
+                payload["format"] = "json"
+
+            response = requests.post(url, json=payload, timeout=req_timeout)
+            if response.status_code == 200:
+                content = response.json().get("message", {}).get("content")
+                if content and content.strip():
+                    return content.strip()
+        except Exception:
+            pass
+
+        # 3. Native Ollama Generate API (/api/generate)
+        try:
+            url = f"{base_url}/api/generate"
+            payload = {
+                "model": model,
+                "system": adapted_sys_prompt,
+                "prompt": prompt,
+                "stream": False
+            }
+            if is_json:
+                payload["format"] = "json"
+
+            response = requests.post(url, json=payload, timeout=req_timeout)
+            if response.status_code == 200:
+                content = response.json().get("response")
+                if content and content.strip():
+                    return content.strip()
+        except Exception:
+            pass
+
+    return ""
+
+def call_gemini(
+    prompt: str,
+    system_prompt: str,
+    is_json: bool = False,
+    timeout: float = 30.0,
+    max_retries: int = 2
+) -> str:
+    """
+    Invokes Google Gemini provider using Gemini 3.5 Flash Lite (gemini-3.5-flash-lite).
+    Includes 1.5s rate pacing delay under GEMINI_SEMAPHORE to stay within 15 RPM limits.
+    """
+    gemini_key = os.getenv("GEMINI_API_KEY", GEMINI_API_KEY_DEFAULT)
+    if not gemini_key:
+        return ""
+
+    # Primary high-throughput model: Gemini 3.5 Flash Lite
+    gemini_models = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.6-flash"]
+
+    with GEMINI_SEMAPHORE:
+        # Pacing delay: 1.5s pause guarantees max ~10-12 requests per minute hit Google
+        time.sleep(1.5)
+
+        for model_name in gemini_models:
+            for attempt in range(max_retries):
+                # 1. OpenAI compatibility endpoint
+                try:
+                    url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                    headers = {
+                        "Authorization": f"Bearer {gemini_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": prompt}
+                        ],
+                        "temperature": 0.7
+                    }
+                    if is_json:
+                        payload["response_format"] = {"type": "json_object"}
+
+                    response = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if response.status_code == 200:
+                        content = response.json().get("choices", [{}])[0].get("message", {}).get("content")
+                        if content and content.strip():
+                            return content.strip()
+                    elif response.status_code == 503 or "high demand" in response.text.lower():
+                        wait_time = 2.0 * (attempt + 1) + random.uniform(0.5, 1.5)
+                        print(f"[GEMINI 503 DEMAND SPIKE] Model {model_name} overloaded. Retrying in {wait_time:.1f}s...")
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        print(f"[GEMINI CALL FAILED] Model: {model_name} | Status: {response.status_code} | Details: {response.text[:200]}")
+                except Exception as e:
+                    print(f"[GEMINI CALL EXCEPTION] Model: {model_name} | Exception: {type(e).__name__}: {e}")
+
+                # 2. Standard Gemini REST v1beta endpoint fallback
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+                    headers = {"Content-Type": "application/json"}
+                    data = {
+                        "contents": [{"parts": [{"text": f"{system_prompt}\n\n{prompt}"}]}],
+                        "generationConfig": {"responseMimeType": "application/json" if is_json else "text/plain"}
+                    }
+                    response = requests.post(url, headers=headers, json=data, timeout=timeout)
+                    if response.status_code == 200:
+                        return response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    elif response.status_code == 503 or "high demand" in response.text.lower():
+                        wait_time = 2.0 * (attempt + 1) + random.uniform(0.5, 1.5)
+                        print(f"[GEMINI 503 DEMAND SPIKE] REST Model {model_name} overloaded. Retrying in {wait_time:.1f}s...")
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        print(f"[GEMINI REST FAILED] Model: {model_name} | Status: {response.status_code} | Details: {response.text[:200]}")
+                except Exception as e:
+                    print(f"[GEMINI REST EXCEPTION] Model: {model_name} | Exception: {type(e).__name__}: {e}")
+
+    return ""
+
 def call_llm(
     prompt: str,
     system_prompt: str = "You are an AI agent analyzing social policy and economic impacts in India.",
@@ -45,125 +265,35 @@ def call_llm(
     max_retries: int = None
 ) -> str:
     """
-    Tier 1 & Tier 2 Provider Execution Chain:
-    - Tier 1 (Primary): NVIDIA NIM (Nemotron 3 Super -> Llama 3.3 70B -> Qwen 3 80B)
-    - Tier 2 (Fallback): Google Gemini (gemini-2.5-flash / gemini-1.5-flash)
-    - Tier 3 (Emergency): Handled downstream by returning fallback structure
+    Production LLM Execution Chain:
+    - In-Memory Cache Lookup
+    - Circuit Breaker Checked Primary: Google Gemini Workhorse Tiers (gemini-3.5-flash-lite / gemini-2.5-flash / gemini-3.6-flash)
+    - Secondary: Local LLM Ollama (qwen3:8b)
+    - Emergency Fallback: Graceful Mock Handling
     """
-    if max_retries is not None:
-        max_retries_per_model = max_retries
-        
-    # --- TIER 1: NVIDIA NIM PROVIDERS ---
-    nvidia_key = os.getenv("NVIDIA_API_KEY", NVIDIA_API_KEY_DEFAULT)
-    if nvidia_key:
-        url = "https://integrate.api.nvidia.com/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {nvidia_key}",
-            "Content-Type": "application/json"
-        }
-        
-        for model in NVIDIA_MODEL_CHAIN:
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.8,
-                "top_p": 0.95,
-                "max_tokens": 4096,
-                "stream": False
-            }
-            
-            if "nemotron" in model.lower():
-                payload["chat_template_kwargs"] = {"enable_thinking": True}
-                
-            if is_json:
-                payload["response_format"] = {"type": "json_object"}
-                
-            for attempt in range(max_retries_per_model):
-                status_code = None
-                content_result = None
-                
-                with NVIDIA_SEMAPHORE:
-                    try:
-                        try:
-                            response = requests.post(url, headers=headers, json=payload, timeout=15.0)
-                        except requests.exceptions.SSLError:
-                            import urllib3
-                            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                            response = requests.post(url, headers=headers, json=payload, timeout=15.0, verify=False)
-                            
-                        status_code = response.status_code
-                        if status_code == 200:
-                            res_data = response.json()
-                            msg = res_data.get("choices", [{}])[0].get("message", {})
-                            content = msg.get("content")
-                            if not content or not content.strip():
-                                content = msg.get("reasoning_content")
-                            if content and content.strip():
-                                content_result = content.strip()
-                        else:
-                            print(f"[NVIDIA WARN] Model '{model}' status {status_code}: {response.text[:150]}")
-                    except requests.exceptions.RequestException as e:
-                        print(f"[NVIDIA ERROR] Model '{model}' attempt {attempt+1}/{max_retries_per_model} failed: {e}")
+    # 1. Deterministic Cache Lookup
+    cache_key = get_cache_key(prompt, system_prompt)
+    cached_val = get_cached_response(cache_key)
+    if cached_val:
+        return cached_val
 
-                # Process results OUTSIDE the semaphore lock so worker slots are released during sleep/retry
-                if content_result:
-                    return content_result
-                    
-                if status_code in (429, 503, 500, 502, 504) or status_code is None:
-                    sleep_time = (2 ** attempt) + random.uniform(0.5, 1.5)
-                    print(f"[NVIDIA RETRY] Model '{model}' (Attempt {attempt+1}/{max_retries_per_model}). Released semaphore slot, sleeping {sleep_time:.2f}s...")
-                    time.sleep(sleep_time)
-                else:
-                    break
+    # 2. Try Primary Provider: Google Gemini (if Circuit Breaker is CLOSED / HALF-OPEN)
+    if gemini_breaker.is_available():
+        res_gemini = call_gemini(prompt, system_prompt, is_json=is_json)
+        if res_gemini:
+            gemini_breaker.record_success()
+            set_cached_response(cache_key, res_gemini)
+            return res_gemini
+        else:
+            gemini_breaker.record_failure()
+    else:
+        print("[CIRCUIT BREAKER] Bypassing Gemini API (Circuit OPEN) -> Routing directly to Local Qwen3 (qwen3:8b).")
 
-            print(f"[MODEL FAILOVER] Switching from NVIDIA {model} to next provider...")
-
-    # --- TIER 2: GOOGLE GEMINI PROVIDER ---
-    gemini_key = os.getenv("GEMINI_API_KEY", GEMINI_API_KEY_DEFAULT)
-    if gemini_key:
-        print("[TIER 2 FALLBACK] Invoking Google Gemini (gemini-2.5-flash)...")
-        # Try OpenAI compatibility endpoint first
-        try:
-            url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {gemini_key}",
-                "Content-Type": "application/json"
-            }
-            payload = {
-                "model": "gemini-2.5-flash",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.7
-            }
-            if is_json:
-                payload["response_format"] = {"type": "json_object"}
-
-            response = requests.post(url, headers=headers, json=payload, timeout=15.0)
-            if response.status_code == 200:
-                content = response.json()["choices"][0]["message"]["content"]
-                if content and content.strip():
-                    return content.strip()
-        except Exception as e:
-            print(f"[GEMINI OPENAI WARN] OpenAI endpoint failed: {e}")
-
-        # Fallback to standard Gemini REST v1beta endpoint
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
-            headers = {"Content-Type": "application/json"}
-            data = {
-                "contents": [{"parts": [{"text": f"{system_prompt}\n\n{prompt}"}]}],
-                "generationConfig": {"responseMimeType": "application/json" if is_json else "text/plain"}
-            }
-            response = requests.post(url, headers=headers, json=data, timeout=12)
-            if response.status_code == 200:
-                return response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-        except Exception as e:
-            print(f"[GEMINI REST ERROR] Gemini fallback failed: {e}")
+    # 3. Try Secondary Provider: Local Ollama (qwen3:8b)
+    res_ollama = call_ollama(prompt, system_prompt, is_json=is_json)
+    if res_ollama:
+        set_cached_response(cache_key, res_ollama)
+        return res_ollama
 
     # All API providers failed
     return ""
@@ -171,7 +301,7 @@ def call_llm(
 def _normalize_repaired_json(data: dict) -> dict:
     """
     Helper to extract top-level keys if missing commas caused json_repair to push
-    subsequent key-value pairs into a list (e.g. affected_domains: ["Domain", {"impact_strength": 2}]).
+    subsequent key-value pairs into a list.
     """
     normalized = {}
     for key, value in data.items():
@@ -190,7 +320,7 @@ def _normalize_repaired_json(data: dict) -> dict:
 
 def call_llm_json(prompt: str, system_prompt: str = "You are a public policy analysis agent.") -> dict:
     """
-    Invokes Tier 1 / Tier 2 LLM providers with structured JSON mode and json_repair.
+    Invokes Tier 1 / Tier 2 LLM providers with structured JSON mode and automated json_repair.
     Falls back to Tier 3 Emergency Mock JSON if all external APIs fail, preventing UI freezes.
     """
     if "strict JSON" not in system_prompt and "JSON" not in system_prompt:
@@ -198,7 +328,6 @@ def call_llm_json(prompt: str, system_prompt: str = "You are a public policy ana
 
     raw_text = call_llm(prompt, system_prompt, is_json=True)
     if not raw_text:
-        # Tier 3 Emergency Mock Response fallback
         return dict(EMERGENCY_MOCK_JSON)
         
     # Clean markdown triple backticks (```json ... ``` or ``` ...)
@@ -215,7 +344,7 @@ def call_llm_json(prompt: str, system_prompt: str = "You are a public policy ana
     except Exception:
         pass
         
-    # 2. Advanced json_repair fallback
+    # 2. Automated json_repair fallback
     if repair_json is not None:
         try:
             repaired_obj = repair_json(cleaned, return_objects=True)
@@ -247,5 +376,4 @@ def call_llm_json(prompt: str, system_prompt: str = "You are a public policy ana
                     pass
 
     print(f"[JSON PARSE ERROR] Could not parse JSON from LLM response:\nRaw output snippet: {raw_text[:250]}")
-    # Return Tier 3 Emergency Mock Response rather than empty dict
     return dict(EMERGENCY_MOCK_JSON)

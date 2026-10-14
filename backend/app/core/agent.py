@@ -101,7 +101,7 @@ class AIAgent:
             self._run_heuristic_reflection(policy_name, step, policy_analysis)
             return
 
-        # REPRESENTATIVE AGENTS: Run full LLM prompts via NVIDIA openai/gpt-oss-120b
+        # REPRESENTATIVE AGENTS: Run full LLM prompts via Google Gemini / local Ollama (qwen3:8b) fallback
         from app.core.llm import call_llm_json
         
         memories = self.memory_stream.retrieve(query=f"policy {policy_name}", current_time=datetime.datetime.utcnow(), limit=3)
@@ -232,7 +232,8 @@ Format your response strictly as JSON. Do not include markdown codeblocks or ext
             else:
                 approval_score += (val_weights.get("social_welfare", 0.5) - 0.5) * 30.0
                 
-            self.approval = max(0.0, min(100.0, approval_score))
+            # Blend economic policy shock approval with internal values score
+            self.approval = round(max(0.0, min(100.0, 0.55 * self.approval + 0.45 * approval_score)), 2)
             
             # 4. Formulate opinion in character using graph statements
             if is_affected:

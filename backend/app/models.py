@@ -146,7 +146,10 @@ class CrisisEvent(Base):
     run = relationship("SimulationRun", back_populates="crises")
 
 # Database initialization helper
-DATABASE_URL = "sqlite:///./sociosim.db"
+import os
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DEFAULT_DB_PATH = os.path.join(BASE_DIR, "sociosim.db")
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

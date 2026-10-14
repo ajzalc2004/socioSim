@@ -6,7 +6,7 @@ from app.core.llm import call_llm_json
 def analyze_policy(policy_name: str, policy_description: str) -> dict:
     """
     General Policy Interpretation Pipeline:
-    Invokes LLM (NVIDIA openai/gpt-oss-120b) to parse ANY custom policy directive into a 
+    Invokes LLM (Google Gemini / Local Ollama qwen3:8b) to parse ANY custom policy directive into a 
     structured societal impact graph:
     1. Identifies affected demographic groups & occupations.
     2. Maps impact domains (Finances, Work, Mobility, Health, Education, Safety, Freedom, etc.).

@@ -26,13 +26,18 @@ class PolicyEngine:
         description = params.get("description", "") or policy_name
         full_text = (policy_name + " " + description).lower()
         
-        # Check if structured policy analysis graph has group_impacts for this occupation
+        # 0. Check if structured policy analysis graph has group_impacts for this occupation
         if policy_analysis and "group_impacts" in policy_analysis:
             impacts_dict = policy_analysis.get("group_impacts", {})
-            # Look for exact or partial occupation match
             matched_occ = None
             for key, val in impacts_dict.items():
-                if key.lower() in occupation or occupation in key.lower():
+                k_low = key.lower()
+                if k_low in occupation or occupation in k_low or \
+                   ("farmer" in k_low and "farmer" in occupation) or \
+                   ("worker" in k_low and "worker" in occupation) or \
+                   ("driver" in k_low and "driver" in occupation) or \
+                   ("student" in k_low and "student" in occupation) or \
+                   ("it" in k_low and ("it" in occupation or "software" in occupation)):
                     matched_occ = val
                     break
             
@@ -52,20 +57,47 @@ class PolicyEngine:
 
         # DYNAMIC GENERAL POLICY INTERPRETATION ENGINE
 
-        # 1. GST / Taxation on Luxury / Consumption
-        if "gst" in full_text or "luxury" in full_text or ("tax" in full_text and "increase" in full_text):
+        # 1. Foreign Conflict / War / Geopolitical Defence
+        if any(w in full_text for w in ["conflict", "war", "geopolitical", "foreign", "military", "conscription", "army", "defence"]):
+            if "veteran" in occupation or "officer" in occupation:
+                approval_delta = 85.0
+                sentiment_delta = 8.0
+            elif "auto" in occupation or "driver" in occupation or "delivery" in occupation or "worker" in occupation:
+                # Fuel & food price inflation hits transport & daily wage workers hard
+                expense_delta += 1500.0
+                approval_delta = 28.0
+                sentiment_delta = -6.0
+            elif "farmer" in occupation:
+                # Diesel and fertilizer import costs rise
+                expense_delta += 1200.0
+                approval_delta = 30.0
+                sentiment_delta = -5.0
+            elif "student" in occupation or age < 25:
+                # Anti-war sentiment and career distraction
+                approval_delta = 32.0
+                sentiment_delta = -7.0
+            elif "doctor" in occupation or "teacher" in occupation:
+                approval_delta = 48.0
+                sentiment_delta = -1.0
+            elif "it" in occupation or "hr" in occupation or "startup" in occupation:
+                approval_delta = 54.0
+                sentiment_delta = 0.0
+            else:
+                approval_delta = 40.0
+                sentiment_delta = -3.0
+
+        # 2. GST / Taxation on Luxury / Consumption
+        elif "gst" in full_text or "luxury" in full_text or ("tax" in full_text and "increase" in full_text):
             pct = float(params.get("increase_pct", 10.0))
             if "luxury" in full_text:
                 if baseline_income > 60000:
-                    # High earners purchase luxury goods; expenses increase
                     expense_delta += (pct / 100.0) * variable_expenses * 0.4
                     approval_delta = max(20.0, 50.0 - pct * 2.0)
                     sentiment_delta = - (pct * 0.5)
                 else:
-                    # Low/middle earners buying basic goods are unaffected
-                    approval_delta = 55.0
-                    sentiment_delta = 0.5
-            else: # Standard GST increase
+                    approval_delta = 62.0
+                    sentiment_delta = 1.0
+            else:
                 expense_delta += (pct / 100.0) * variable_expenses
                 if "shop" in occupation or "kirana" in occupation or "artisan" in occupation:
                     income_delta -= (pct / 100.0) * baseline_income * 0.4
@@ -75,50 +107,31 @@ class PolicyEngine:
                     approval_delta = max(15.0, 50.0 - pct * 2.0)
                     sentiment_delta = - (pct * 0.8)
 
-        # 2. Vehicle / Traffic Restriction (e.g. Ban private vehicles on Sundays)
+        # 3. Vehicle / Traffic Restriction
         elif "vehicle" in full_text or "private car" in full_text or "city center" in full_text or "traffic" in full_text:
             if "auto" in occupation or "driver" in occupation or "delivery" in occupation:
-                # Gig & transport workers adjust shift routing
-                income_delta -= 300.0 # slight Sunday gig drop or rerouting cost
-                approval_delta = 40.0
+                income_delta -= 300.0
+                approval_delta = 38.0
                 sentiment_delta = -2.0
             elif baseline_income > 50000:
-                # Car owners lose Sunday car mobility, but enjoy lower pollution
                 approval_delta = 45.0
                 sentiment_delta = -3.0
             else:
-                # Transit riders, students, homemakers strongly support clean pedestrian streets
-                approval_delta = 72.0
+                approval_delta = 74.0
                 sentiment_delta = 4.0
 
-        # 3. Unemployment Allowance / Cash Transfer / UBI
-        elif "unemployment" in full_text or "allowance" in full_text or "ubi" in full_text or "basic income" in full_text or "dole" in full_text:
+        # 4. Unemployment Allowance / Cash Transfer / UBI / Welfare
+        elif any(w in full_text for w in ["unemployment", "allowance", "ubi", "basic income", "dole", "cash transfer", "welfare"]):
             transfer = float(params.get("monthly_transfer", 2000.0))
             if baseline_income <= 20000 or "student" in occupation or "worker" in occupation or "delivery" in occupation:
                 income_delta += transfer
-                approval_delta = min(98.0, 80.0 + (transfer / 500.0))
+                approval_delta = min(98.0, 82.0 + (transfer / 500.0))
                 sentiment_delta = 8.0
             else:
                 tax_contrib = (transfer / 2000.0) * (baseline_income * 0.02)
                 expense_delta += tax_contrib
-                approval_delta = 52.0
+                approval_delta = 54.0
                 sentiment_delta = 1.0
-
-        # 4. Compulsory Military Service / Conscription
-        elif "military" in full_text or "conscription" in full_text or "army" in full_text:
-            if "veteran" in occupation or "officer" in occupation:
-                approval_delta = 88.0
-                sentiment_delta = 10.0
-            elif age < 25 or "student" in occupation:
-                # Young adults and students face immediate life path alteration
-                approval_delta = 32.0
-                sentiment_delta = -12.0
-            elif "teacher" in occupation or "doctor" in occupation:
-                approval_delta = 62.0
-                sentiment_delta = 2.0
-            else:
-                approval_delta = 55.0
-                sentiment_delta = 0.0
 
         # 5. Electricity Subsidy Reduction / Utility Tariff Hike
         elif "electricity" in full_text or "power" in full_text or "utility" in full_text or "tariff" in full_text:
@@ -153,38 +166,44 @@ class PolicyEngine:
                 approval_delta = 68.0
                 sentiment_delta = 5.0
 
-        # 7. Fuel Subsidy Cut Preset
-        elif policy_name == "Fuel Subsidy Reduction":
-            pct = float(params.get("reduction_pct", 20.0))
-            if "auto" in occupation or "driver" in occupation:
-                expense_delta += (pct / 100.0) * 3500.0
-                approval_delta = max(5.0, 40.0 - pct)
-                sentiment_delta = - (pct / 5.0)
-            elif "delivery" in occupation:
-                expense_delta += (pct / 100.0) * 2500.0
-                approval_delta = max(5.0, 45.0 - pct)
-                sentiment_delta = - (pct / 6.0)
+        # 7. Healthcare / Hygiene / Women's Safety / Parental Leave
+        elif any(w in full_text for w in ["health", "hygiene", "women", "safety", "parental", "leave", "insurance"]):
+            if "homemaker" in occupation or "student" in occupation or "asha" in occupation or "teacher" in occupation or "doctor" in occupation:
+                approval_delta = 86.0
+                sentiment_delta = 10.0
             else:
-                expense_delta += (pct / 100.0) * 800.0
-                approval_delta = 45.0 - (pct / 4.0)
-                sentiment_delta = -1.0
+                approval_delta = 72.0
+                sentiment_delta = 5.0
 
-        # 8. Curfew Implementation Preset
-        elif policy_name == "Curfew Implementation":
+        # 8. Environment / Plastic Ban / Forest Clearing
+        elif any(w in full_text for w in ["plastic", "forest", "highway", "environment", "carbon"]):
+            if "forest" in full_text or "clearing" in full_text:
+                if "farmer" in occupation or "forester" in occupation or "student" in occupation:
+                    approval_delta = 25.0
+                    sentiment_delta = -8.0
+                else:
+                    approval_delta = 55.0
+            else: # Plastic Ban
+                if "shop" in occupation or "kirana" in occupation or "artisan" in occupation:
+                    expense_delta += 800.0
+                    approval_delta = 38.0
+                    sentiment_delta = -3.0
+                else:
+                    approval_delta = 80.0
+                    sentiment_delta = 6.0
+
+        # 9. Curfew / Restrictions
+        elif "curfew" in full_text or "lockdown" in full_text:
             hours = float(params.get("curfew_hours", 6.0))
-            if "worker" in occupation or "construction" in occupation:
-                income_delta -= (hours / 24.0) * baseline_income * 0.8
+            if "worker" in occupation or "construction" in occupation or "delivery" in occupation or "auto" in occupation:
+                income_delta -= (hours / 24.0) * baseline_income * 0.7
                 approval_delta = max(5.0, 30.0 - hours * 2.0)
                 sentiment_delta = - (hours * 3.0)
-            elif "delivery" in occupation or "auto" in occupation or "shop" in occupation:
-                income_delta -= (hours / 24.0) * baseline_income * 0.6
-                approval_delta = max(5.0, 35.0 - hours * 1.8)
-                sentiment_delta = - (hours * 2.5)
             else:
-                approval_delta = 50.0 - (hours * 0.5)
+                approval_delta = 45.0 - (hours * 0.5)
                 sentiment_delta = - (hours * 0.4)
 
-        # 9. Generic Custom Policy fallback if none of above triggered
+        # 10. Generic Custom Policy fallback
         else:
             if "subsidy" in full_text or "free" in full_text or "welfare" in full_text:
                 if baseline_income < 20000:
@@ -192,10 +211,10 @@ class PolicyEngine:
                     approval_delta = 80.0
                     sentiment_delta = 6.0
                 else:
-                    approval_delta = 55.0
+                    approval_delta = 58.0
             elif "ban" in full_text or "restrict" in full_text or "penalty" in full_text:
-                approval_delta = 42.0
-                sentiment_delta = -3.0
+                approval_delta = 38.0
+                sentiment_delta = -4.0
             else:
                 approval_delta = 50.0
 
@@ -207,4 +226,5 @@ class PolicyEngine:
             "sentiment_delta": round(sentiment_delta, 2),
             "approval_delta": round(approval_delta, 2)
         }
+
 

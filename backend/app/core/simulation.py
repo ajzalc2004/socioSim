@@ -10,6 +10,7 @@ from app.models import SimulationRun, AgentProfile, NetworkEdge, AgentState, Age
 from app.core.agent import AIAgent
 from app.core.generator import generate_society
 from app.core.policy_engine import PolicyEngine
+from app.core.llm import call_llm_json
 
 class SimulationRunner:
     def __init__(self, db: Session, run_id: int):
@@ -176,40 +177,41 @@ class SimulationRunner:
 
         # 5. Social Interactions & Dialogues logging (Representative focus)
         interactions_logged = []
-        for _ in range(3):
-            # Pick a representative agent
-            rep_agent = random.choice(representative_agents)
-            rep_id = rep_agent.agent_id
-            
-            # Find neighbors of this representative agent
-            neighbors = self.adjacency.get(rep_id, [])
-            if not neighbors:
-                continue
+        if rep_agents:
+            for _ in range(3):
+                # Pick a representative agent
+                rep_agent = random.choice(rep_agents)
+                rep_id = rep_agent.agent_id
                 
-            n_target = random.choice(neighbors)["target"]
-            neighbor_agent = self.agents[n_target]
-            
-            # Generate short dialog
-            dialogue, shift_1, shift_2 = self._generate_dialogue(rep_agent, neighbor_agent)
-            
-            # Adjust sentiments slightly
-            rep_agent.sentiment = max(0.0, min(100.0, rep_agent.sentiment + shift_1))
-            neighbor_agent.sentiment = max(0.0, min(100.0, neighbor_agent.sentiment + shift_2))
-            
-            # Save interaction record
-            interaction = AgentInteraction(
-                run_id=self.run_id,
-                step=step,
-                agent_id_1=rep_id,
-                agent_id_2=n_target,
-                agent_name_1=rep_agent.name,
-                agent_name_2=neighbor_agent.name,
-                dialogue=dialogue,
-                sentiment_shift_1=shift_1,
-                sentiment_shift_2=shift_2
-            )
-            self.db.add(interaction)
-            interactions_logged.append(interaction)
+                # Find neighbors of this representative agent
+                neighbors = self.adjacency.get(rep_id, [])
+                if not neighbors:
+                    continue
+                    
+                n_target = random.choice(neighbors)["target"]
+                neighbor_agent = self.agents[n_target]
+                
+                # Generate short dialog
+                dialogue, shift_1, shift_2 = self._generate_dialogue(rep_agent, neighbor_agent)
+                
+                # Adjust sentiments slightly
+                rep_agent.sentiment = max(0.0, min(100.0, rep_agent.sentiment + shift_1))
+                neighbor_agent.sentiment = max(0.0, min(100.0, neighbor_agent.sentiment + shift_2))
+                
+                # Save interaction record
+                interaction = AgentInteraction(
+                    run_id=self.run_id,
+                    step=step,
+                    agent_id_1=rep_id,
+                    agent_id_2=n_target,
+                    agent_name_1=rep_agent.name,
+                    agent_name_2=neighbor_agent.name,
+                    dialogue=dialogue,
+                    sentiment_shift_1=shift_1,
+                    sentiment_shift_2=shift_2
+                )
+                self.db.add(interaction)
+                interactions_logged.append(interaction)
 
         # 6. Save daily agent states in SQLite (Write all 1000 snapshots)
         # To speed up insertion, use bulk insertions or add them rapidly
@@ -319,9 +321,7 @@ class SimulationRunner:
                 }
         elif crisis_type == "custom":
             # Attempt LLM parsing of custom crisis
-            api_key = os.getenv("GEMINI_API_KEY")
-            if api_key:
-                prompt = f"""
+            prompt = f"""
 Analyze the following custom Indian crisis/shock scenario: '{description}'.
 Determine the economic and mental shocks it triggers for 15 citizen occupational sectors.
 List of occupations: farmer, homemaker, student, worker, doctor, teacher, shopowner, itprof, autodriver, pensioner, domestichelp, startup, tailor, forester, delivery.
@@ -336,28 +336,14 @@ Each occupation must map to an object with keys:
 
 Format your response strictly as JSON. No extra text or markdown formatting.
 """
-                try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
-                    headers = {"Content-Type": "application/json"}
-                    data = {
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"responseMimeType": "application/json"}
-                    }
-                    try:
-                        response = requests.post(url, headers=headers, json=data, timeout=8)
-                    except requests.exceptions.SSLError:
-                        import urllib3
-                        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                        response = requests.post(url, headers=headers, json=data, timeout=8, verify=False)
-                        
-                    if response.status_code == 200:
-                        llm_shocks = json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"].strip())
-                        for occ in occupations_list:
-                            if occ in llm_shocks:
-                                shocks[occ] = llm_shocks[occ]
-                except Exception as e:
-                    print(f"DEBUG custom crisis API error: {e}")
-            else:
+            try:
+                llm_shocks = call_llm_json(prompt, system_prompt="You are a public policy crisis shock calculation agent.")
+                if isinstance(llm_shocks, dict):
+                    for occ in occupations_list:
+                        if occ in llm_shocks and isinstance(llm_shocks[occ], dict):
+                            shocks[occ] = llm_shocks[occ]
+            except Exception as e:
+                print(f"DEBUG custom crisis API error: {e}")
                 # Local keyword parsing fallback
                 desc_lower = description.lower()
                 if any(x in desc_lower for x in ["crop", "rain", "drought", "farmer", "agriculture", "fertilizer"]):
@@ -477,10 +463,7 @@ Format your response strictly as JSON. No extra text or markdown formatting.
         return metrics
 
     def _generate_dialogue(self, agent_a: AIAgent, agent_b: AIAgent) -> tuple:
-        api_key = os.getenv("GEMINI_API_KEY")
-        
-        if api_key:
-            prompt = f"""
+        prompt = f"""
 Simulate a realistic short conversation (3 turns total) between two Indian citizens discussing a new public policy.
 Agent A:
 - Name: {agent_a.name} ({agent_a.occupation})
@@ -495,33 +478,35 @@ Agent B:
 Policy Name: {self.friendly_policy_name}
 
 Generate the dialogue, and output a JSON object containing keys:
-- "dialogue": The text conversation (e.g. "Rajesh: Hi Suresh... Suresh: Hello Rajesh...")
+- "dialogue": The text conversation. EVERY speaker line MUST start with the speaker's Name and Occupation in parentheses, e.g. "{agent_a.name} ({agent_a.occupation}): ..." and "{agent_b.name} ({agent_b.occupation}): ..."
 - "shift_a": How much Agent A's mood shifted due to B (-5 to +5)
 - "shift_b": How much Agent B's mood shifted due to A (-5 to +5)
 
 Format your response strictly as JSON. No extra text or markdown formatting.
 """
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
-                headers = {"Content-Type": "application/json"}
-                data = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json"}
-                }
-                
-                # Check for SSL proxy issues, bypass verification on failure
-                try:
-                    response = requests.post(url, headers=headers, json=data, timeout=8)
-                except requests.exceptions.SSLError:
-                    import urllib3
-                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                    response = requests.post(url, headers=headers, json=data, timeout=8, verify=False)
-                    
-                if response.status_code == 200:
-                    res = json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"].strip())
-                    return res["dialogue"], float(res.get("shift_a", 0.0)), float(res.get("shift_b", 0.0))
-            except Exception as e:
-                print(f"DEBUG dialogue generation API error: {e}")
+        def format_occ(dlg: str) -> str:
+            if not dlg:
+                return ""
+            lbl_a = f"{agent_a.name} ({agent_a.occupation})"
+            lbl_b = f"{agent_b.name} ({agent_b.occupation})"
+            if agent_a.name in dlg and lbl_a not in dlg:
+                dlg = dlg.replace(agent_a.name, lbl_a)
+            if agent_b.name in dlg and lbl_b not in dlg:
+                dlg = dlg.replace(agent_b.name, lbl_b)
+            return dlg
+
+        try:
+            res = call_llm_json(prompt, system_prompt="You are a social interaction conversation simulator.")
+            if isinstance(res, dict) and "dialogue" in res and res["dialogue"]:
+                dlg = res["dialogue"]
+                if isinstance(dlg, list):
+                    dlg = "\n".join([str(item) for item in dlg])
+                elif not isinstance(dlg, str):
+                    dlg = str(dlg)
+                dlg = format_occ(dlg)
+                return dlg, float(res.get("shift_a", 0.0)), float(res.get("shift_b", 0.0))
+        except Exception as e:
+            print(f"DEBUG dialogue generation API error: {e}")
                 
         # Heuristic Dialogue fallback
         name_a = agent_a.name

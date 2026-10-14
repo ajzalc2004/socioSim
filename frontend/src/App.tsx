@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { LayoutDashboard, Users, Sliders, GitCompare, Landmark } from 'lucide-react';
+import { LayoutDashboard, Users, Sliders, GitCompare, Landmark, Network } from 'lucide-react';
 import { Dashboard } from './components/Dashboard';
 import { AgentNetwork } from './components/AgentNetwork';
 import { PolicySandbox } from './components/PolicySandbox';
 import { ScenarioComparison } from './components/ScenarioComparison';
+import { Network3DView } from './components/Network3DView';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -268,6 +269,18 @@ export default function App() {
               <GitCompare size={18} />
               <span>Compare runs</span>
             </button>
+
+            <button
+              onClick={() => setActiveTab('network3d')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                activeTab === 'network3d'
+                  ? 'bg-sky-600 text-white shadow-lg shadow-sky-900/25'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+              }`}
+            >
+              <Network size={18} />
+              <span>3D Network Graph</span>
+            </button>
           </nav>
         </div>
 
@@ -329,6 +342,12 @@ export default function App() {
         {activeTab === 'compare' && (
           <ScenarioComparison
             simulationList={simulationList}
+          />
+        )}
+
+        {activeTab === 'network3d' && (
+          <Network3DView
+            selectedRunId={selectedRunId}
           />
         )}
       </main>

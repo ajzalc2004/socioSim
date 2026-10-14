@@ -134,14 +134,38 @@ export const PolicySandbox: React.FC<PolicySandboxProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto mt-6 space-y-3 pr-1">
-              {presetPolicies.map((policy) => (
+              {/* Highlighted Custom Policy Option */}
+              <button
+                onClick={() => handleSelectPolicy("Custom Policy", customDesc)}
+                className={`w-full p-4 rounded-xl border text-left transition-all ${
+                  selectedPolicyName === "Custom Policy"
+                    ? 'bg-gradient-to-r from-sky-600/20 to-indigo-600/20 border-sky-400 shadow-lg shadow-sky-950/40 ring-1 ring-sky-500/50'
+                    : 'bg-slate-950 border-sky-900/40 hover:bg-slate-800 hover:border-sky-500/50'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-extrabold text-white flex items-center gap-1.5">
+                    <span className="text-sky-400 font-mono">✨</span> Custom Policy
+                  </h4>
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                    AI Analyzed
+                  </span>
+                </div>
+                <p className="text-xs text-sky-200/80 mt-1.5 leading-relaxed">
+                  Input any custom policy directive in plain text. The AI engine parses societal shock vectors for 1,000 citizens.
+                </p>
+              </button>
+
+              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider pt-2 pb-1">Preset Standard Levers</div>
+
+              {presetPolicies.filter(p => p.name !== "Custom Policy").map((policy) => (
                 <button
                   key={policy.name}
                   onClick={() => handleSelectPolicy(policy.name, policy.description)}
                   className={`w-full p-4 rounded-xl border text-left transition-all ${
                     selectedPolicyName === policy.name
                       ? 'bg-sky-600/10 border-sky-500 shadow-md shadow-sky-950/20'
-                      : 'bg-slate-950 border-slate-850 hover:bg-slate-800 hover:border-slate-705'
+                      : 'bg-slate-950 border-slate-850 hover:bg-slate-800 hover:border-slate-700'
                   }`}
                 >
                   <h4 className="text-sm font-bold text-white leading-snug">{policy.name}</h4>
@@ -323,15 +347,73 @@ export const PolicySandbox: React.FC<PolicySandboxProps> = ({
                  selectedPolicyName !== "GST Rate Increase" &&
                  selectedPolicyName !== "Electricity Tariff Revision" &&
                  selectedPolicyName !== "Curfew Implementation" && (
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Policy Directive Text</label>
+                  <div className="space-y-4">
+                    <div className="flex justify-between items-center">
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">Custom Policy Directive Prompt</label>
+                      <span className="text-[10px] text-sky-400 font-mono font-bold">Local LLM / Gemini Dynamic Graph Parsing</span>
+                    </div>
+
                     <textarea
-                      rows={4}
-                      placeholder="Describe your custom policy directive..."
+                      rows={5}
+                      placeholder="Type your custom policy directive in plain text (e.g., 'Provide free solar panels to farmers and impose a 5% carbon tax on heavy factories')..."
                       value={customDesc}
                       onChange={(e) => setCustomDesc(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 px-4 py-3 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
+                      className="w-full bg-slate-950 border border-slate-750 focus:border-sky-400 px-4 py-3.5 rounded-xl text-xs text-slate-100 focus:outline-none font-mono leading-relaxed shadow-inner"
                     />
+
+                    {/* Quick Sample Policy Starters */}
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Try Quick Sample Templates</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScenarioName("Solar Irrigation Subsidy");
+                            setCustomDesc("Provide 100% state subsidy on solar-powered irrigation water pumps for small and marginal farmers across all agricultural districts.");
+                          }}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500 text-left transition-all group"
+                        >
+                          <span className="font-bold text-sky-400 block text-[11px]">☀️ Solar Irrigation Subsidy</span>
+                          <span className="text-[10px] text-slate-400 font-mono line-clamp-1">100% subsidy on solar water pumps for farmers</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScenarioName("Rural Tech Youth Stipend");
+                            setCustomDesc("Provide ₹3,000 monthly stipend and free AI laptops for college students and rural youth participating in digital skill bootcamps.");
+                          }}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500 text-left transition-all group"
+                        >
+                          <span className="font-bold text-sky-400 block text-[11px]">💻 Tech Stipend for Youth</span>
+                          <span className="text-[10px] text-slate-400 font-mono line-clamp-1">₹3,000 monthly stipend + laptops for students</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScenarioName("Universal Free Medicines");
+                            setCustomDesc("Provide free OPD consultations, diagnostics, and essential medicines at all primary health centers for families earning under ₹5 Lakh.");
+                          }}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500 text-left transition-all group"
+                        >
+                          <span className="font-bold text-sky-400 block text-[11px]">🩺 Free Public Healthcare</span>
+                          <span className="text-[10px] text-slate-400 font-mono line-clamp-1">Free OPD, tests & medicines for families</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScenarioName("EV Gig Worker Subsidy");
+                            setCustomDesc("Waive 100% road tax and offer ₹25,000 direct subsidy for delivery workers and auto drivers purchasing electric two-wheelers.");
+                          }}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-sky-500 text-left transition-all group"
+                        >
+                          <span className="font-bold text-sky-400 block text-[11px]">⚡ Electric Vehicle Subsidies</span>
+                          <span className="text-[10px] text-slate-400 font-mono line-clamp-1">₹25,000 EV grant for gig delivery workers</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -345,7 +427,13 @@ export const PolicySandbox: React.FC<PolicySandboxProps> = ({
                 className="flex items-center gap-2 px-6 py-4 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-bold rounded-xl transition-all shadow-lg shadow-sky-950/30 active:scale-95"
               >
                 <CheckCircle size={18} />
-                <span>{deploying ? 'Deploying Scenario...' : 'Deploy Policy & Start Sim'}</span>
+                <span>
+                  {deploying 
+                    ? 'AI Analyzing Policy...' 
+                    : selectedPolicyName === "Custom Policy" 
+                      ? '✨ Analyze Custom Policy & Deploy Sim' 
+                      : 'Deploy Policy & Start Sim'}
+                </span>
               </button>
             </div>
           </div>

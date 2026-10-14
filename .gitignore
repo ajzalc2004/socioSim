@@ -1,0 +1,32 @@
+# Environment variables (SECURITY RISK - NEVER COMMIT TO GIT)
+.env
+.env.*
+*.env
+**/.env
+**/.env.*
+test_gemini.py
+
+# Python / Cache
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.sqlite
+*.sqlite3
+*.db
+.pytest_cache/
+venv/
+.venv/
+
+# Node / Frontend
+node_modules/
+**/node_modules/
+dist/
+build/
+.ds_store
+.DS_Store
+
+# Tool outputs / Artifacts
+graphify-out/
+.agents/
+

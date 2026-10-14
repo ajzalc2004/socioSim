@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SocioSim - 3D Force-Directed Society Network</title>
+  
+  <!-- Tailwind CSS CDN for sleek dashboard utilities -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 3D Force Graph & Three.js CDN -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/3d-force-graph@1.73.1/dist/3d-force-graph.min.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #0b0f19;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f1f5f9;
+    }
+    
+    #3d-graph {
+      width: 100vw;
+      height: 100vh;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
+    }
+
+    .glass-card {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+    }
+
+    .stance-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.3);
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="bg-[#0b0f19] text-slate-100 select-none">
+
+  <!-- 3D WebGL Canvas Container -->
+  <div id="3d-graph"></div>
+
+  <!-- Top Controls Overlay Bar -->
+  <div class="fixed top-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl glass-card border border-slate-800/80">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-sm font-bold tracking-tight text-white flex items-center gap-2">
+          SocioSim 3D Society Graph
+          <span id="active-policy-title" class="px-2.5 py-0.5 text-[10px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/30 rounded-full">Loading Policy...</span>
+        </h1>
+        <p class="text-[11px] text-slate-400">GPU-accelerated sentiment diffusion & network topology (1,000 agents)</p>
+      </div>
+    </div>
+
+    <!-- Controls Actions -->
+    <div class="flex items-center gap-2">
+      <!-- Search Input -->
+      <div class="relative">
+        <input id="search-input" type="text" placeholder="Search Agent ID or Occ..." 
+          class="bg-slate-900/80 text-xs text-slate-200 placeholder-slate-500 px-3 py-1.5 pl-8 rounded-xl border border-slate-700/60 focus:outline-none focus:border-sky-500 w-48 font-mono">
+        <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+        </svg>
+      </div>
+
+      <!-- Stance Filter Select -->
+      <select id="stance-filter" class="bg-slate-900/80 text-xs text-slate-200 px-3 py-1.5 rounded-xl border border-slate-700/60 focus:outline-none focus:border-sky-500 font-medium">
+        <option value="ALL">All Stances</option>
+        <option value="STRONG_SUPPORT">Strong Support (#00ff88)</option>
+        <option value="LEAN_SUPPORT">Lean Support (#70e000)</option>
+        <option value="NEUTRAL">Neutral (#ffd60a)</option>
+        <option value="LEAN_OPPOSE">Lean Oppose (#ff7b00)</option>
+        <option value="STRONG_OPPOSE">Strong Oppose (#d00000)</option>
+      </select>
+
+      <button id="toggle-particles" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/50 transition">
+        Particles: ON
+      </button>
+
+      <button id="clear-highlight" class="hidden px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition">
+        Clear Focus
+      </button>
+
+      <button id="reset-cam" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-900/30 transition">
+        Reset Camera
+      </button>
+    </div>
+  </div>
+
+  <!-- Floating Info Card (Top-Right on Hover) -->
+  <div id="hover-card" class="fixed top-20 right-4 z-10 w-80 p-4 rounded-2xl glass-card border border-slate-800 transition-all duration-200 opacity-0 pointer-events-none transform translate-y-2">
+    <div class="flex items-start justify-between border-b border-slate-800/80 pb-3 mb-3">
+      <div>
+        <div id="card-id" class="text-[10px] font-mono text-sky-400 font-bold uppercase tracking-wider">Agent #--</div>
+        <h2 id="card-name" class="text-base font-bold text-white leading-tight">Hover an agent node</h2>
+        <div id="card-occ" class="text-xs text-slate-400">Occupation --</div>
+      </div>
+      <div id="card-badge" class="stance-badge bg-slate-800 text-slate-300">NEUTRAL</div>
+    </div>
+
+    <!-- Demographics Grid -->
+    <div class="grid grid-cols-2 gap-2 text-xs mb-3">
+      <div class="bg-slate-900/60 p-2 rounded-xl border border-slate-800/50">
+        <span class="text-[10px] text-slate-500 block uppercase font-bold">Age & Cohort</span>
+        <span id="card-age" class="font-medium text-slate-200">-- yrs</span>
+      </div>
+      <div class="bg-slate-900/60 p-2 rounded-xl border border-slate-800/50">
+        <span class="text-[10px] text-slate-500 block uppercase font-bold">Monthly Income</span>
+        <span id="card-income" class="font-medium text-slate-200">₹--/mo</span>
+      </div>
+    </div>
+
+    <!-- Anxiety Score Bar -->
+    <div class="space-y-1">
+      <div class="flex justify-between text-[11px]">
+        <span class="text-slate-400 font-medium">Anxiety Score</span>
+        <span id="card-anxiety" class="font-bold text-amber-400">0 / 100</span>
+      </div>
+      <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
+        <div id="card-anxiety-bar" class="bg-amber-400 h-full transition-all duration-300 w-0"></div>
+      </div>
+    </div>
+
+    <div class="mt-3 pt-2 border-t border-slate-800/60 flex justify-between items-center text-[10px] text-slate-400">
+      <span>Click node to highlight relations & policy reasoning</span>
+      <span id="card-degree" class="font-mono text-sky-400 font-bold">-- connections</span>
+    </div>
+  </div>
+
+  <!-- Dialogue Modal & Relations Panel (Bottom-Center on Click) -->
+  <div id="dialogue-card" class="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-20 w-full max-w-2xl p-5 rounded-2xl glass-card border border-sky-500/40 shadow-2xl transition-all duration-300 hidden opacity-0 translate-y-4 max-h-[80vh] overflow-y-auto">
+    
+    <!-- Modal Header -->
+    <div class="flex items-center justify-between mb-3 pb-3 border-b border-slate-800">
+      <div class="flex items-center gap-3">
+        <div id="dlg-avatar" class="w-8 h-8 rounded-full bg-sky-500 flex items-center justify-center font-bold text-xs text-white shadow-md">A</div>
+        <div>
+          <h3 id="dlg-name" class="text-base font-bold text-white leading-tight">Agent Dialogue</h3>
+          <p id="dlg-meta" class="text-[11px] text-slate-400 font-mono">Agent #-- | Stance Reasoning</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="dlg-stance-badge" class="stance-badge bg-slate-800 text-slate-300">NEUTRAL</span>
+        <button id="close-dlg" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Policy Header Badge inside Modal -->
+    <div class="mb-3 flex items-center justify-between bg-sky-950/40 border border-sky-800/40 px-3 py-1.5 rounded-xl">
+      <span class="text-xs text-sky-300 font-medium flex items-center gap-1.5">
+        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+        </svg>
+        Policy Reaction: <strong id="dlg-policy-name" class="text-white">Active Policy</strong>
+      </span>
+      <span id="dlg-anxiety-tag" class="text-[11px] font-semibold text-amber-400">Anxiety: --/100</span>
+    </div>
+
+    <!-- Dialogue Reasoning Text Body -->
+    <div id="dlg-content" class="text-sm text-slate-200 italic leading-relaxed bg-slate-950/80 p-4 rounded-xl border border-slate-800 mb-4 shadow-inner">
+      <div class="flex items-center gap-2 text-sky-400 text-xs not-italic">
+        <svg class="animate-spin h-4 w-4 text-sky-400" viewBox="0 0 24 24" fill="none">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+        Generating persona reasoning for this policy stance...
+      </div>
+    </div>
+
+    <!-- Connected Relations Section -->
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          Connected Network Relations (<span id="relations-count">0</span>)
+        </h4>
+        <span class="text-[10px] text-slate-500">Click any relation to fly camera & inspect</span>
+      </div>
+
+      <!-- Relations Badge List Grid -->
+      <div id="relations-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+        <div class="text-xs text-slate-500 p-2 italic">No relations loaded.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom-Left Stance Color Legend -->
+  <div class="fixed bottom-4 left-4 z-10 p-3 rounded-2xl glass-card border border-slate-800/80 text-xs space-y-1.5 shadow-xl">
+    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Stance Legend</div>
+    <div class="flex items-center gap-2">
+      <span class="w-3 h-3 rounded-full bg-[#00ff88] shadow-sm shadow-[#00ff88]/50"></span>
+      <span class="text-slate-200 text-[11px] font-medium">Strong Support (≥75%)</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="w-3 h-3 rounded-full bg-[#70e000] shadow-sm shadow-[#70e000]/50"></span>
+      <span class="text-slate-200 text-[11px] font-medium">Lean Support (55-74%)</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="w-3 h-3 rounded-full bg-[#ffd60a] shadow-sm shadow-[#ffd60a]/50"></span>
+      <span class="text-slate-200 text-[11px] font-medium">Neutral (45-54%)</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="w-3 h-3 rounded-full bg-[#ff7b00] shadow-sm shadow-[#ff7b00]/50"></span>
+      <span class="text-slate-200 text-[11px] font-medium">Lean Oppose (25-44%)</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="w-3 h-3 rounded-full bg-[#d00000] shadow-sm shadow-[#d00000]/50"></span>
+      <span class="text-slate-200 text-[11px] font-medium">Strong Oppose (<25%)</span>
+    </div>
+  </div>
+
+  <!-- WebGL Script Logic -->
+    const API_BASE = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
+      ? `http://${window.location.hostname}:8000`
+      : 'http://localhost:8000';
+    let rawGraphData = { nodes: [], links: [] };
+    let Graph = null;
+    let particlesEnabled = true;
+    let selectedNodeId = null;
+
+    // Highlight tracking sets
+    const highlightNodes = new Set();
+    const highlightLinks = new Set();
+
+    const hoverCard = document.getElementById('hover-card');
+    const dialogueCard = document.getElementById('dialogue-card');
+    const clearBtn = document.getElementById('clear-highlight');
+
+    // Read run_id from URL query params
+    const urlParams = new URLSearchParams(window.location.search);
+    const selectedRunId = urlParams.get('run_id');
+
+    // Initialize 3D Force Graph
+    function initGraph(data) {
+      rawGraphData = data;
+      const elem = document.getElementById('3d-graph');
+
+      // Index links map for fast relation lookup
+      data.links.forEach(link => {
+        const a = typeof link.source === 'object' ? link.source.id : String(link.source);
+        const b = typeof link.target === 'object' ? link.target.id : String(link.target);
+        link._sId = a;
+        link._tId = b;
+      });
+
+      Graph = ForceGraph3D()(elem)
+        .backgroundColor('#0b0f19')
+        .nodeLabel('')
+        .nodeRelSize(7.0)
+        .nodeResolution(16)
+        .nodeColor(node => node.color || '#70e000')
+        .nodeVal(node => node.val || 2.5)
+        .d3VelocityDecay(0.6)
+        .d3AlphaDecay(0.03)
+        .warmupTicks(60)
+        .cooldownTicks(150)
+        .cooldownTime(3500)
+        .nodeOpacity(node => {
+          if (highlightNodes.size === 0) return 0.95;
+          return highlightNodes.has(node.id) ? 0.98 : 0.15;
+        })
+        .linkColor(link => {
+          if (highlightLinks.has(link)) return '#38bdf8'; // neon sky blue for active relations
+          return 'rgba(255, 255, 255, 0.04)';
+        })
+        .linkWidth(link => (highlightLinks.has(link) ? 2.5 : 0.3))
+        .linkDirectionalParticles(link => {
+          if (highlightLinks.has(link)) return 4;
+          return particlesEnabled ? 1 : 0;
+        })
+        .linkDirectionalParticleWidth(link => (highlightLinks.has(link) ? 3 : 1.2))
+        .linkDirectionalParticleSpeed(0.003)
+        .onNodeHover(handleNodeHover)
+        .onNodeClick(handleNodeClick)
+        .onBackgroundClick(clearHighlight)
+        .graphData(data);
+
+      Graph.d3Force('charge').strength(-35);
+      Graph.d3Force('link').distance(45);
+
+      const scene = Graph.scene();
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+      scene.add(ambientLight);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.4);
+      dirLight.position.set(100, 100, 100).normalize();
+      scene.add(dirLight);
+    }
+
+    // Node Hover Handler
+    function handleNodeHover(node) {
+      if (!node) {
+        hoverCard.classList.add('opacity-0', 'pointer-events-none', 'translate-y-2');
+        return;
+      }
+
+      document.getElementById('card-id').textContent = `Agent #${node.id}`;
+      document.getElementById('card-name').textContent = node.name.includes('(') ? node.name.split('(')[1].replace(')', '') : node.name;
+      document.getElementById('card-occ').textContent = node.demographics?.occupation || 'Citizen';
+      document.getElementById('card-age').textContent = `${node.demographics?.age || 30} yrs (${node.demographics?.cohort || 'Adult'})`;
+      document.getElementById('card-income').textContent = node.demographics?.income || '₹25,000/mo';
+      document.getElementById('card-degree').textContent = `${node.val ? Math.round((node.val - 1) / 0.4) : 0} connections`;
+
+      const badge = document.getElementById('card-badge');
+      const stance = node.demographics?.stance || 'NEUTRAL';
+      badge.textContent = stance.replace('_', ' ');
+      badge.style.backgroundColor = `${node.color}25`;
+      badge.style.color = node.color;
+      badge.style.borderColor = `${node.color}50`;
+
+      const anxiety = node.demographics?.anxiety_score || 20;
+      document.getElementById('card-anxiety').textContent = `${anxiety} / 100`;
+      document.getElementById('card-anxiety-bar').style.width = `${anxiety}%`;
+
+      hoverCard.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-2');
+    }
+
+    // Clear Highlight / Deselect
+    function clearHighlight() {
+      highlightNodes.clear();
+      highlightLinks.clear();
+      selectedNodeId = null;
+      clearBtn.classList.add('hidden');
+
+      if (Graph) {
+        Graph.nodeOpacity(0.95);
+        Graph.linkColor(() => 'rgba(255, 255, 255, 0.04)');
+        Graph.linkWidth(0.3);
+        Graph.linkDirectionalParticles(link => particlesEnabled ? 1 : 0);
+      }
+
+      dialogueCard.classList.add('opacity-0', 'translate-y-4');
+      setTimeout(() => dialogueCard.classList.add('hidden'), 300);
+    }
+
+    // Node Click Handler (Focus, Relation Highlighting & Policy Reasoning)
+    function handleNodeClick(node) {
+      if (!node) return;
+      selectedNodeId = String(node.id);
+
+      // 1. Highlight clicked node & all its connected edges & neighbor nodes
+      highlightNodes.clear();
+      highlightLinks.clear();
+
+      highlightNodes.add(selectedNodeId);
+
+      rawGraphData.links.forEach(link => {
+        const s = typeof link.source === 'object' ? String(link.source.id) : String(link.source);
+        const t = typeof link.target === 'object' ? String(link.target.id) : String(link.target);
+
+        if (s === selectedNodeId || t === selectedNodeId) {
+          highlightLinks.add(link);
+          highlightNodes.add(s);
+          highlightNodes.add(t);
+        }
+      });
+
+      clearBtn.classList.remove('hidden');
+
+      // Trigger 3D graph property refresh
+      if (Graph) {
+        Graph.nodeOpacity(n => highlightNodes.has(n.id) ? 0.98 : 0.15);
+        Graph.linkColor(l => highlightLinks.has(l) ? '#38bdf8' : 'rgba(255, 255, 255, 0.03)');
+        Graph.linkWidth(l => highlightLinks.has(l) ? 2.5 : 0.3);
+        Graph.linkDirectionalParticles(l => highlightLinks.has(l) ? 4 : 0);
+      }
+
+      // 2. Smoothly fly camera to target node
+      const distance = 65;
+      const distRatio = 1 + distance / Math.hypot(node.x || 1, node.y || 1, node.z || 1);
+
+      Graph.cameraPosition(
+        { x: (node.x || 0) * distRatio, y: (node.y || 0) * distRatio, z: (node.z || 0) * distRatio },
+        node,
+        1400
+      );
+
+      // 3. Open Dialogue & Relations Modal
+      dialogueCard.classList.remove('hidden');
+      setTimeout(() => {
+        dialogueCard.classList.remove('opacity-0', 'translate-y-4');
+      }, 10);
+
+      document.getElementById('dlg-avatar').style.backgroundColor = node.color;
+      document.getElementById('dlg-avatar').textContent = node.id;
+      document.getElementById('dlg-name').textContent = `${node.name}`;
+      document.getElementById('dlg-meta').textContent = `Agent #${node.id} | ${node.demographics?.occupation || 'Citizen'} (${node.demographics?.income || ''})`;
+      
+      const badge = document.getElementById('dlg-stance-badge');
+      const stanceStr = node.demographics?.stance || 'NEUTRAL';
+      badge.textContent = stanceStr.replace('_', ' ');
+      badge.style.backgroundColor = `${node.color}25`;
+      badge.style.color = node.color;
+      badge.style.borderColor = `${node.color}50`;
+
+      document.getElementById('dlg-anxiety-tag').textContent = `Anxiety: ${node.demographics?.anxiety_score || 20}/100`;
+
+      const contentDiv = document.getElementById('dlg-content');
+      contentDiv.innerHTML = `
+        <div class="flex items-center gap-2 text-sky-400 text-xs not-italic">
+          <svg class="animate-spin h-4 w-4 text-sky-400" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          Generating persona reasoning for this policy stance...
+        </div>
+      `;
+
+      // 4. Fetch Dialogue & Relations Payload from Backend
+      fetch(`${API_BASE}/api/simulations/agent-dialogue/3d`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent_id: String(node.id),
+          run_id: selectedRunId ? parseInt(selectedRunId) : null
+        })
+      })
+      .then(res => {
+        if (!res.ok) {
+          throw new Error(`Server returned HTTP ${res.status}`);
+        }
+        return res.json();
+      })
+      .then(data => {
+        if (data.policy_name) {
+          document.getElementById('dlg-policy-name').textContent = data.policy_name;
+        }
+
+        let dialogueText = (data.dialogue && typeof data.dialogue === 'string') ? data.dialogue.trim() : '';
+        // Strip duplicate wrapping quotes
+        dialogueText = dialogueText.replace(/^["']+|["']+$/g, '').trim();
+
+        if (dialogueText.length > 5) {
+          contentDiv.innerHTML = `"${dialogueText}"`;
+        } else {
+          const occ = node.demographics?.occupation || 'Citizen';
+          const st = (node.demographics?.stance || 'NEUTRAL').replace(/_/g, ' ');
+          const polName = data.policy_name || 'this policy';
+          contentDiv.innerHTML = `"As a ${occ}, my position is ${st} regarding '${polName}'. This policy directly affects my monthly costs and local discussions with my peers."`;
+        }
+
+        // Render Relations Breakdown
+        const relationsList = document.getElementById('relations-list');
+        const countSpan = document.getElementById('relations-count');
+        
+        if (data.relations && data.relations.length > 0) {
+          countSpan.textContent = data.relations.length;
+          
+          relationsList.innerHTML = data.relations.map(rel => {
+            const edgeLabel = rel.edge_type.toUpperCase();
+            let edgeBg = 'bg-slate-800 text-slate-300';
+            if (rel.edge_type === 'family') edgeBg = 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30';
+            else if (rel.edge_type === 'coworker') edgeBg = 'bg-sky-500/20 text-sky-300 border-sky-500/30';
+            else if (rel.edge_type === 'union') edgeBg = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+            else if (rel.edge_type === 'friend') edgeBg = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+
+            return `
+              <div onclick="navigateToAgent('${rel.target_id}')" class="flex items-center justify-between p-2 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-sky-500/50 hover:bg-slate-800/80 cursor-pointer transition">
+                <div class="flex items-center gap-2 overflow-hidden">
+                  <span class="px-1.5 py-0.5 text-[9px] font-mono font-bold rounded uppercase border ${edgeBg}">
+                    ${edgeLabel}
+                  </span>
+                  <div class="truncate">
+                    <div class="text-xs font-semibold text-slate-200 truncate">${rel.name}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${rel.occupation}</div>
+                  </div>
+                </div>
+                <span class="w-2.5 h-2.5 rounded-full flex-shrink-0 shadow-sm" style="background-color: ${rel.color}"></span>
+              </div>
+            `;
+          }).join('');
+        } else {
+          countSpan.textContent = '0';
+          relationsList.innerHTML = `<div class="text-xs text-slate-500 p-2 italic">No relations found for this node.</div>`;
+        }
+      })
+      .catch(err => {
+        console.warn("Dialogue fetch failed, using fallback:", err);
+        const occ = node.demographics?.occupation || 'Citizen';
+        const st = (node.demographics?.stance || 'NEUTRAL').replace(/_/g, ' ');
+        contentDiv.innerHTML = `"As a ${occ}, my stance (${st}) reflects my daily financial budget and conversations in my local network."`;
+      });
+    }
+
+    // Navigate to Connected Relation Agent Node
+    window.navigateToAgent = function(targetId) {
+      const found = rawGraphData.nodes.find(n => String(n.id) === String(targetId));
+      if (found) {
+        handleNodeClick(found);
+      }
+    };
+
+    // Close Dialogue Modal
+    document.getElementById('close-dlg').addEventListener('click', () => {
+      dialogueCard.classList.add('opacity-0', 'translate-y-4');
+      setTimeout(() => dialogueCard.classList.add('hidden'), 300);
+    });
+
+    // Reset Camera & Focus
+    document.getElementById('reset-cam').addEventListener('click', () => {
+      clearHighlight();
+      if (Graph) Graph.zoomToFit(1200, 100);
+    });
+
+    // Clear Highlight Button
+    clearBtn.addEventListener('click', clearHighlight);
+
+    // Toggle Edge Particles Button
+    document.getElementById('toggle-particles').addEventListener('click', (e) => {
+      particlesEnabled = !particlesEnabled;
+      e.target.textContent = `Particles: ${particlesEnabled ? 'ON' : 'OFF'}`;
+      if (Graph) {
+        Graph.linkDirectionalParticles(link => {
+          if (highlightLinks.has(link)) return 4;
+          return particlesEnabled ? 1 : 0;
+        });
+      }
+    });
+
+    // Stance Filter Dropdown
+    document.getElementById('stance-filter').addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'ALL') {
+        Graph.graphData(rawGraphData);
+      } else {
+        const filteredNodes = rawGraphData.nodes.filter(n => n.demographics?.stance === val);
+        const nodeIds = new Set(filteredNodes.map(n => n.id));
+        const filteredLinks = rawGraphData.links.filter(l => 
+          nodeIds.has(typeof l.source === 'object' ? l.source.id : String(l.source)) &&
+          nodeIds.has(typeof l.target === 'object' ? l.target.id : String(l.target))
+        );
+        Graph.graphData({ nodes: filteredNodes, links: filteredLinks });
+      }
+    });
+
+    // Search Input
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      const query = e.target.value.toLowerCase().trim();
+      if (!query) return;
+
+      const found = rawGraphData.nodes.find(n => 
+        String(n.id) === query || 
+        n.name.toLowerCase().includes(query) || 
+        (n.demographics?.occupation && n.demographics.occupation.toLowerCase().includes(query))
+      );
+
+      if (found && Graph) {
+        handleNodeClick(found);
+      }
+    });
+
+    // Fetch initial 3D Graph payload from FastAPI backend
+    const graphEndpoint = selectedRunId 
+      ? `${API_BASE}/api/simulations/${selectedRunId}/graph/3d`
+      : `${API_BASE}/api/simulations/graph/3d`;
+
+    fetch(graphEndpoint)
+      .then(res => res.json())
+      .then(data => {
+        if (data.policy_name) {
+          document.getElementById('active-policy-title').textContent = `Policy: ${data.policy_name}`;
+        }
+        initGraph(data);
+      })
+      .catch(err => {
+        console.error("Failed to load 3D graph API, rendering fallback 1,000-node graph", err);
+        const mockNodes = [];
+        const mockLinks = [];
+        const stances = [
+          { name: 'STRONG_SUPPORT', color: '#00ff88' },
+          { name: 'LEAN_SUPPORT', color: '#70e000' },
+          { name: 'NEUTRAL', color: '#ffd60a' },
+          { name: 'LEAN_OPPOSE', color: '#ff7b00' },
+          { name: 'STRONG_OPPOSE', color: '#d00000' }
+        ];
+
+        for (let i = 1; i <= 1000; i++) {
+          const st = stances[i % stances.length];
+          mockNodes.push({
+            id: String(i),
+            name: `Agent ${i} (Citizen)`,
+            val: 1.5 + (i % 5),
+            color: st.color,
+            demographics: {
+              age: 20 + (i % 50),
+              cohort: 'Middle-aged',
+              occupation: 'Worker',
+              income: '₹30,000/mo',
+              stance: st.name,
+              anxiety_score: (i * 7) % 100
+            }
+          });
+
+          if (i > 1) {
+            mockLinks.push({ source: String(i), target: String(Math.floor(i / 2)), type: 'friend' });
+          }
+        }
+        initGraph({ nodes: mockNodes, links: mockLinks });
+      });
+  </script>
+</body>
+</html>

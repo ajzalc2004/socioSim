@@ -522,16 +522,34 @@ def get_interactions(run_id: int, step: int = Query(None), db: Session = Depends
         query = query.filter(AgentInteraction.step == step)
     interactions = query.order_by(AgentInteraction.step.desc()).all()
     
-    return [{
-        "step": i.step,
-        "agent_id_1": i.agent_id_1,
-        "agent_id_2": i.agent_id_2,
-        "agent_name_1": i.agent_name_1,
-        "agent_name_2": i.agent_name_2,
-        "dialogue": i.dialogue,
-        "sentiment_shift_1": i.sentiment_shift_1,
-        "sentiment_shift_2": i.sentiment_shift_2
-    } for i in interactions]
+    # Load profile map to attach occupation if missing in dialogue text
+    profiles = db.query(AgentProfile).filter(AgentProfile.run_id == run_id).all()
+    prof_map = {p.agent_id: p for p in profiles}
+    
+    result = []
+    for i in interactions:
+        dlg = i.dialogue or ""
+        p1 = prof_map.get(i.agent_id_1)
+        p2 = prof_map.get(i.agent_id_2)
+        
+        if p1 and p1.name in dlg and f"{p1.name} ({p1.occupation})" not in dlg:
+            dlg = dlg.replace(p1.name, f"{p1.name} ({p1.occupation})")
+        if p2 and p2.name in dlg and f"{p2.name} ({p2.occupation})" not in dlg:
+            dlg = dlg.replace(p2.name, f"{p2.name} ({p2.occupation})")
+            
+        result.append({
+            "step": i.step,
+            "agent_id_1": i.agent_id_1,
+            "agent_id_2": i.agent_id_2,
+            "agent_name_1": i.agent_name_1,
+            "agent_name_2": i.agent_name_2,
+            "agent_occ_1": p1.occupation if p1 else "",
+            "agent_occ_2": p2.occupation if p2 else "",
+            "dialogue": dlg,
+            "sentiment_shift_1": i.sentiment_shift_1,
+            "sentiment_shift_2": i.sentiment_shift_2
+        })
+    return result
 
 @app.get("/api/simulations/{run_id}/compare/{other_run_id}")
 def compare_runs(run_id: int, other_run_id: int, db: Session = Depends(get_db)):
@@ -576,3 +594,297 @@ def compare_runs(run_id: int, other_run_id: int, db: Session = Depends(get_db)):
             } for m in metrics2]
         }
     }
+
+from pydantic import BaseModel
+from typing import Optional
+
+class AgentDialogueRequest(BaseModel):
+    agent_id: str
+    run_id: Optional[int] = None
+
+@app.get("/api/simulations/graph/3d")
+@app.get("/api/simulations/{run_id}/graph/3d")
+def get_3d_graph(run_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """
+    Returns GPU-accelerated 3D Force-Directed Network Graph payload for 1,000 agents.
+    """
+    run = None
+    if run_id is not None:
+        run = db.query(SimulationRun).filter(SimulationRun.id == run_id).first()
+    
+    if not run:
+        run = db.query(SimulationRun).order_by(SimulationRun.id.desc()).first()
+        if not run:
+            raise HTTPException(status_code=404, detail="No active simulation run found")
+        run_id = run.id
+
+    profiles = db.query(AgentProfile).filter(AgentProfile.run_id == run_id).all()
+    if not profiles:
+        raise HTTPException(status_code=404, detail=f"No agent profiles found for run_id {run_id}")
+
+    max_step_res = db.query(AgentState.step).filter(AgentState.run_id == run_id).order_by(AgentState.step.desc()).first()
+    max_step = max_step_res[0] if max_step_res else 0
+
+    states = db.query(AgentState).filter(AgentState.run_id == run_id, AgentState.step == max_step).all()
+    state_map = {s.agent_id: s for s in states}
+
+    edges = db.query(NetworkEdge).filter(NetworkEdge.run_id == run_id).all()
+
+    # Calculate degrees
+    degrees = {}
+    links = []
+    for e in edges:
+        s_id = str(e.source_agent_id)
+        t_id = str(e.target_agent_id)
+        degrees[s_id] = degrees.get(s_id, 0) + 1
+        degrees[t_id] = degrees.get(t_id, 0) + 1
+        links.append({"source": s_id, "target": t_id, "type": e.edge_type})
+
+    nodes = []
+    for p in profiles:
+        a_id = str(p.agent_id)
+        st = state_map.get(p.agent_id)
+        appr = st.approval if st else 50.0
+        stress_val = st.stress if st else 20.0
+
+        if appr >= 75.0:
+            stance = "STRONG_SUPPORT"
+            color = "#00ff88"
+        elif appr >= 55.0:
+            stance = "LEAN_SUPPORT"
+            color = "#70e000"
+        elif appr >= 45.0:
+            stance = "NEUTRAL"
+            color = "#ffd60a"
+        elif appr >= 25.0:
+            stance = "LEAN_OPPOSE"
+            color = "#ff7b00"
+        else:
+            stance = "STRONG_OPPOSE"
+            color = "#d00000"
+
+        deg = degrees.get(a_id, 0)
+        node_val = round(1.0 + (deg * 0.4), 2)
+
+        age = p.age
+        if age <= 30:
+            cohort = "Youth (18-30)"
+        elif age <= 55:
+            cohort = "Middle-aged (31-55)"
+        else:
+            cohort = "Senior (56+)"
+
+        inc_val = p.income if hasattr(p, 'income') and p.income else 25000
+        anxiety = min(100, max(0, int(stress_val)))
+
+        nodes.append({
+            "id": a_id,
+            "name": f"Agent {a_id} ({p.name} - {p.occupation})",
+            "val": node_val,
+            "color": color,
+            "demographics": {
+                "age": age,
+                "cohort": cohort,
+                "occupation": p.occupation,
+                "income": f"₹{int(inc_val):,}/mo",
+                "stance": stance,
+                "anxiety_score": anxiety
+            }
+        })
+
+    return {
+        "run_id": run.id,
+        "policy_name": run.policy_name,
+        "nodes": nodes,
+        "links": links
+    }
+
+@app.post("/api/simulations/agent-dialogue/3d")
+def get_3d_agent_dialogue(req: AgentDialogueRequest, db: Session = Depends(get_db)):
+    """
+    Generates persona-grounded first-person explanation when an agent is clicked in the 3D Graph.
+    Uses local Ollama qwen3:8b or LLM provider with Prompt 2 specification.
+    """
+    run_id = req.run_id
+    run = None
+    if run_id is not None:
+        run = db.query(SimulationRun).filter(SimulationRun.id == run_id).first()
+
+    if not run:
+        run = db.query(SimulationRun).order_by(SimulationRun.id.desc()).first()
+        if not run:
+            raise HTTPException(status_code=404, detail="No active simulation run found")
+        run_id = run.id
+
+    policy_name = run.policy_name
+    policy_params = json.loads(run.policy_params) if run.policy_params else {}
+    policy_desc = policy_params.get("description", policy_name)
+
+    agent_id_str = str(req.agent_id).strip()
+    p = db.query(AgentProfile).filter(AgentProfile.run_id == run_id, AgentProfile.agent_id == agent_id_str).first()
+    if not p and not agent_id_str.startswith("agent_"):
+        p = db.query(AgentProfile).filter(AgentProfile.run_id == run_id, AgentProfile.agent_id == f"agent_{agent_id_str}").first()
+    if not p and agent_id_str.startswith("agent_"):
+        p = db.query(AgentProfile).filter(AgentProfile.run_id == run_id, AgentProfile.agent_id == agent_id_str.replace("agent_", "")).first()
+    if not p:
+        try:
+            num = int(agent_id_str.replace("agent_", ""))
+            p = db.query(AgentProfile).filter(AgentProfile.run_id == run_id).offset(max(0, num - 1)).first()
+        except ValueError:
+            pass
+
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Agent {req.agent_id} not found")
+
+    max_step_res = db.query(AgentState.step).filter(AgentState.run_id == run_id).order_by(AgentState.step.desc()).first()
+    max_step = max_step_res[0] if max_step_res else 0
+
+    target_ids = [p.agent_id, agent_id_str]
+    st = db.query(AgentState).filter(
+        AgentState.run_id == run_id,
+        AgentState.agent_id.in_(target_ids),
+        AgentState.step == max_step
+    ).first()
+    if not st:
+        st = db.query(AgentState).filter(
+            AgentState.run_id == run_id,
+            AgentState.agent_id.in_(target_ids)
+        ).order_by(AgentState.step.desc()).first()
+
+    appr = st.approval if st else 50.0
+    stress_val = st.stress if st else 20.0
+    stored_opinion = st.opinion if st and st.opinion else f"I am evaluating the impact of {policy_name} on my household."
+
+    if appr >= 75.0:
+        stance = "STRONG_SUPPORT"
+        color_name = "Vibrant Green"
+    elif appr >= 55.0:
+        stance = "LEAN_SUPPORT"
+        color_name = "Lime Green"
+    elif appr >= 45.0:
+        stance = "NEUTRAL"
+        color_name = "Gold Yellow"
+    elif appr >= 25.0:
+        stance = "LEAN_OPPOSE"
+        color_name = "Orange"
+    else:
+        stance = "STRONG_OPPOSE"
+        color_name = "Crimson Red"
+
+    # Get edge connections
+    edges = db.query(NetworkEdge).filter(
+        NetworkEdge.run_id == run_id,
+        (NetworkEdge.source_agent_id.in_(target_ids)) | (NetworkEdge.target_agent_id.in_(target_ids))
+    ).all()
+    degree = len(edges)
+
+    neighbor_ids = [e.target_agent_id if e.source_agent_id in target_ids else e.source_agent_id for e in edges]
+    neighbor_profiles = db.query(AgentProfile).filter(
+        AgentProfile.run_id == run_id,
+        AgentProfile.agent_id.in_(neighbor_ids)
+    ).all() if neighbor_ids else []
+
+    neighbor_states = db.query(AgentState).filter(
+        AgentState.run_id == run_id,
+        AgentState.step == max_step,
+        AgentState.agent_id.in_(neighbor_ids)
+    ).all() if neighbor_ids else []
+
+    prof_map = {np.agent_id: np for np in neighbor_profiles}
+    state_map = {ns.agent_id: ns for ns in neighbor_states}
+
+    n_support = sum(1 for s in neighbor_states if s.approval >= 55.0)
+    n_oppose = sum(1 for s in neighbor_states if s.approval < 45.0)
+    n_neutral = len(neighbor_states) - n_support - n_oppose
+
+    neighbor_summary = f"{n_support} supportive, {n_oppose} opposing, {n_neutral} neutral peers"
+
+    # Build structured relations list for frontend
+    relations = []
+    for e in edges:
+        other_id = e.target_agent_id if e.source_agent_id in target_ids else e.source_agent_id
+        other_prof = prof_map.get(other_id)
+        other_st = state_map.get(other_id)
+        appr_val = other_st.approval if other_st else 50.0
+
+        if appr_val >= 75.0:
+            n_stance = "STRONG_SUPPORT"
+            n_color = "#00ff88"
+        elif appr_val >= 55.0:
+            n_stance = "LEAN_SUPPORT"
+            n_color = "#70e000"
+        elif appr_val >= 45.0:
+            n_stance = "NEUTRAL"
+            n_color = "#ffd60a"
+        elif appr_val >= 25.0:
+            n_stance = "LEAN_OPPOSE"
+            n_color = "#ff7b00"
+        else:
+            n_stance = "STRONG_OPPOSE"
+            n_color = "#d00000"
+
+        relations.append({
+            "target_id": str(other_id),
+            "name": other_prof.name if other_prof else f"Agent {other_id}",
+            "occupation": other_prof.occupation if other_prof else "Citizen",
+            "edge_type": e.edge_type,
+            "stance": n_stance,
+            "color": n_color
+        })
+
+    expenses = p.expenses if hasattr(p, 'expenses') and p.expenses else p.income * 0.7
+    savings = p.savings if hasattr(p, 'savings') and p.savings else p.income * 3
+    liquidity_months = round(savings / max(1.0, expenses), 1)
+    anxiety_score = min(100, max(0, int(stress_val)))
+
+    prompt_text = f"""You are Agent #{p.agent_id} ({p.name}), a {p.age}-year-old {p.occupation} living in {p.location}.
+The active simulation policy is: "{policy_name}" (Context: "{policy_desc}").
+
+### YOUR PROFILE & STANCE
+- Monthly Income: ₹{int(p.income):,}/mo | Financial Buffer: {liquidity_months} months
+- Current Stance in Graph: {stance} ({color_name}) | Anxiety Score: {anxiety_score}/100
+- Persona Reflection: "{stored_opinion}"
+- Local Network Cluster: Connected to {degree} peers ({neighbor_summary}).
+
+### TASK
+Speak directly to the evaluator in authentic first-person character.
+Explain in 2-3 concise, realistic sentences:
+1. Why you take this exact stance ({stance}) regarding "{policy_name}".
+2. How your daily work budget or conversations with your network peers ({neighbor_summary}) influenced your reasoning.
+
+Do NOT use corporate jargon or AI pleasantries. Speak strictly with the authentic voice of a {p.occupation}."""
+
+    dialogue = ""
+    try:
+        from app.core.llm import call_llm
+        dialogue = call_llm(
+            prompt_text,
+            system_prompt=f"Speak strictly in 2-3 authentic, realistic sentences in character as {p.name}, a {p.occupation} in India."
+        )
+    except Exception as e:
+        print(f"[3D DIALOGUE WARNING] call_llm call failed: {e}")
+
+    # Fallback to authentic persona-grounded narrative if LLM returned empty or timed out
+    if not dialogue or not dialogue.strip():
+        financial_impact = "tighten our daily household budget" if appr < 50 else "help ease our household financial pressure"
+        convo_mention = f"Speaking with my {degree} peers ({neighbor_summary}) makes it clear" if degree > 0 else "Looking at our monthly numbers,"
+        if stored_opinion and len(stored_opinion) > 15 and "evaluating the impact" not in stored_opinion.lower():
+            dialogue = f"As a {p.occupation} earning ₹{int(p.income):,}/month, my stance on '{policy_name}' is {stance.replace('_', ' ')}. {convo_mention} that this policy will {financial_impact}. {stored_opinion}"
+        else:
+            dialogue = f"As a {p.occupation} earning ₹{int(p.income):,}/month in {p.location}, I stand in {stance.replace('_', ' ')} regarding '{policy_name}'. {convo_mention} the monthly expense impact on our family budget of ₹{int(expenses):,} makes this a critical issue for my household."
+
+    dialogue = dialogue.strip().strip('"').strip("'").strip()
+
+    return {
+        "agent_id": str(p.agent_id),
+        "name": p.name,
+        "occupation": p.occupation,
+        "stance": stance,
+        "color_name": color_name,
+        "anxiety_score": anxiety_score,
+        "dialogue": dialogue,
+        "policy_name": policy_name,
+        "relations": relations
+    }
+
+
