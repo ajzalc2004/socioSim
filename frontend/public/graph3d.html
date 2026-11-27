@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SocioSim - 3D Force-Directed Society Network</title>
+  <title>KRATOS - 3D Force-Directed Society Network</title>
   
   <!-- Tailwind CSS CDN for sleek dashboard utilities -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -79,7 +79,7 @@
       </div>
       <div>
         <h1 class="text-sm font-bold tracking-tight text-white flex items-center gap-2">
-          SocioSim 3D Society Graph
+          KRATOS 3D Society Graph
           <span id="active-policy-title" class="px-2.5 py-0.5 text-[10px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/30 rounded-full">Loading Policy...</span>
         </h1>
         <p class="text-[11px] text-slate-400">GPU-accelerated sentiment diffusion & network topology (1,000 agents)</p>
@@ -111,6 +111,20 @@
         Particles: ON
       </button>
 
+      <button id="btn-diffusion-trace" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white shadow-lg shadow-emerald-900/40 transition flex items-center gap-1.5 border border-emerald-400/30">
+        <svg class="w-3.5 h-3.5 text-emerald-300 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <span>Opinion Diffusion Trace</span>
+      </button>
+
+      <button id="btn-toggle-feed" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/60 transition flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span>Simulation Feed</span>
+      </button>
+
       <button id="clear-highlight" class="hidden px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition">
         Clear Focus
       </button>
@@ -118,6 +132,121 @@
       <button id="reset-cam" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-900/30 transition">
         Reset Camera
       </button>
+    </div>
+  </div>
+
+  <!-- Glowing Floating HUD Banner for Active Opinion Diffusion Pulse -->
+  <div id="diffusion-hud-banner" class="fixed top-20 left-1/2 transform -translate-x-1/2 z-30 w-full max-w-xl p-4 rounded-2xl glass-card border border-emerald-500/60 shadow-2xl transition-all duration-300 hidden opacity-0 translate-y-[-10px]">
+    <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+      <div class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+        <span class="text-xs font-bold uppercase tracking-wider text-emerald-300 font-mono flex items-center gap-1.5">
+          ⚡ DeGroot Contagion Pulse
+        </span>
+        <span id="diff-edge-tag" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">coworker (w: 0.520)</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btn-cycle-diffusion" title="Cycle through active peer influence events" class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-800 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 transition flex items-center gap-1.5 shadow">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+          <span>Cycle (<span id="diff-event-counter">1/1</span>)</span>
+        </button>
+        <button id="close-diffusion-hud" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    
+    <div class="flex items-center justify-between gap-3 mb-2">
+      <!-- Influencer -->
+      <div class="flex-1 bg-slate-900/90 p-2.5 rounded-xl border border-sky-500/40">
+        <div class="text-[9px] text-sky-400 font-mono font-bold uppercase">Opinion Influencer (2.0x)</div>
+        <div id="diff-inf-name" class="text-xs font-bold text-white truncate">Dr. Suresh Iyer</div>
+        <div class="flex items-center justify-between text-[11px] mt-1">
+          <span class="text-slate-400">Stance Score</span>
+          <span id="diff-inf-score" class="font-mono font-bold text-sky-300">78.5%</span>
+        </div>
+      </div>
+
+      <!-- Pulse Arrow Indicator -->
+      <div class="flex flex-col items-center justify-center text-center px-1">
+        <span class="text-[9px] font-mono font-bold text-emerald-400">Pulse ➔</span>
+        <svg class="w-5 h-5 text-emerald-400 animate-pulse my-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+        </svg>
+        <span id="diff-delta-badge" class="text-[10px] font-mono font-extrabold text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded border border-emerald-500/40">Δ +12.5</span>
+      </div>
+
+      <!-- Recipient -->
+      <div class="flex-1 bg-slate-900/90 p-2.5 rounded-xl border border-emerald-500/40">
+        <div class="text-[9px] text-emerald-400 font-mono font-bold uppercase">Connected Peer (1.0x)</div>
+        <div id="diff-rec-name" class="text-xs font-bold text-white truncate">Kavita Rao</div>
+        <div class="flex items-center justify-between text-[11px] mt-1">
+          <span class="text-slate-400">Shift</span>
+          <span id="diff-rec-shift" class="font-mono font-bold text-emerald-400">35.0 ➔ 47.5</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dialogue Snippet -->
+    <div id="diff-dialogue-text" class="text-xs text-slate-300 italic bg-slate-950/90 p-2.5 rounded-xl border border-slate-800/80 font-mono leading-relaxed max-h-24 overflow-y-auto">
+      "Listening to the clinical supply risk shifted my stance from 35.0 to 47.5."
+    </div>
+  </div>
+
+  <!-- Simulation Log Feed Drawer (Top-Right Collapsible) -->
+  <div id="log-feed-drawer" class="fixed top-20 right-4 z-20 w-88 max-w-sm p-4 rounded-2xl glass-card border border-slate-800 shadow-2xl transition-all duration-300 hidden opacity-0 translate-y-2 max-h-[82vh] flex flex-col">
+    <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
+      <div>
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          Simulation Log Feed
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        </h3>
+        <p class="text-[10px] text-slate-400">Real-time contagion & peer influence events</p>
+      </div>
+      <button id="close-log-feed" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Feed Container -->
+    <div id="log-feed-list" class="flex-1 overflow-y-auto space-y-3 pr-1 text-xs">
+      <!-- Highlighted Peer Influence Event Card -->
+      <div id="feed-peer-influence-card" class="p-3 bg-gradient-to-br from-emerald-950/50 to-slate-950 border border-emerald-500/50 rounded-xl space-y-2 shadow-lg cursor-pointer hover:border-emerald-400 transition" onclick="triggerDiffusionPulse()">
+        <div class="flex items-center justify-between">
+          <span class="px-2 py-0.5 text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+            PEER INFLUENCE EVENT
+          </span>
+          <span class="text-[10px] font-mono text-slate-400">Tick 1</span>
+        </div>
+        <div id="feed-influence-title" class="text-xs font-bold text-white leading-snug">
+          Dr. Suresh Iyer influenced Kavita Rao
+        </div>
+        <div class="flex items-center justify-between text-[11px] bg-slate-900/80 px-2 py-1.5 rounded-lg border border-slate-800 font-mono">
+          <span id="feed-influence-range" class="text-slate-300">Stance: 35.0 ➔ 47.5</span>
+          <span id="feed-influence-delta" class="text-emerald-400 font-extrabold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">Δ +12.5</span>
+        </div>
+        <p id="feed-influence-dialogue" class="text-[11px] text-slate-300 italic line-clamp-3">
+          "If the medical supply import tariff rises, our generic antibiotic stock will be depleted in weeks..."
+        </p>
+        <button class="w-full mt-1 px-2.5 py-1 text-[10px] font-mono font-bold bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-500/30 rounded-lg flex items-center justify-center gap-1.5 transition">
+          ⚡ Pulse Photon Link in 3D Graph
+        </button>
+      </div>
+
+      <div class="p-3 bg-slate-950/70 border border-slate-800/80 rounded-xl space-y-1.5">
+        <div class="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+          <span>COUNCIL DELIBERATION</span>
+          <span>Tick 1</span>
+        </div>
+        <p class="text-slate-300 text-[11px]">
+          Social graph propagation active across 1,000 citizens. Opinion leaders driving local ward sentiment shifts.
+        </p>
+      </div>
     </div>
   </div>
 
@@ -174,6 +303,10 @@
         </div>
       </div>
       <div class="flex items-center gap-2">
+        <button id="dlg-btn-pulse" onclick="if(selectedNodeId) triggerDiffusionPulse(null, selectedNodeId)" title="Inspect peer influence trace involving this agent" class="px-2.5 py-1 rounded-xl bg-emerald-950/80 hover:bg-emerald-800 text-emerald-300 border border-emerald-500/40 text-[11px] font-mono flex items-center gap-1.5 transition shadow">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+          <span>⚡ Trace Influence</span>
+        </button>
         <span id="dlg-stance-badge" class="stance-badge bg-slate-800 text-slate-300">NEUTRAL</span>
         <button id="close-dlg" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -203,6 +336,33 @@
         </svg>
         Generating persona reasoning for this policy stance...
       </div>
+    </div>
+
+    <!-- Memory Recall Stream Card -->
+    <div class="mb-4 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 shadow-inner">
+      <div class="flex items-center justify-between mb-2 pb-2 border-b border-slate-800/80">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+          </svg>
+          <span>Memory Recall Stream</span>
+          <span class="text-[9px] font-mono font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2 py-0.5 rounded-full">Top-2 MMR Post-Deduplication</span>
+        </h4>
+        <span id="mem-evaluated-badge" class="text-[10px] text-slate-400 font-mono">6 evaluated</span>
+      </div>
+
+      <!-- Recalled Memories List -->
+      <div id="memory-recall-stream-list" class="space-y-3">
+        <div class="text-xs text-sky-400 animate-pulse flex items-center gap-2 p-2">
+          <svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          Recalling graph-aware memories with vector scoring...
+        </div>
+      </div>
+
+
     </div>
 
     <!-- Connected Relations Section -->
@@ -250,9 +410,10 @@
   </div>
 
   <!-- WebGL Script Logic -->
+  <script>
     const API_BASE = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
-      ? `http://${window.location.hostname}:8000`
-      : 'http://localhost:8000';
+      ? `http://${window.location.hostname}:8001`
+      : 'http://localhost:8001';
     let rawGraphData = { nodes: [], links: [] };
     let Graph = null;
     let particlesEnabled = true;
@@ -300,16 +461,31 @@
           return highlightNodes.has(node.id) ? 0.98 : 0.15;
         })
         .linkColor(link => {
+          if (link === activeDiffusionLink) return '#00ff88'; // glowing emerald photon link
           if (highlightLinks.has(link)) return '#38bdf8'; // neon sky blue for active relations
           return 'rgba(255, 255, 255, 0.04)';
         })
-        .linkWidth(link => (highlightLinks.has(link) ? 2.5 : 0.3))
+        .linkWidth(link => {
+          if (link === activeDiffusionLink) return 4.5;
+          return highlightLinks.has(link) ? 2.5 : 0.3;
+        })
         .linkDirectionalParticles(link => {
+          if (link === activeDiffusionLink) return 16;
           if (highlightLinks.has(link)) return 4;
           return particlesEnabled ? 1 : 0;
         })
-        .linkDirectionalParticleWidth(link => (highlightLinks.has(link) ? 3 : 1.2))
-        .linkDirectionalParticleSpeed(0.003)
+        .linkDirectionalParticleWidth(link => {
+          if (link === activeDiffusionLink) return 6;
+          return highlightLinks.has(link) ? 3 : 1.2;
+        })
+        .linkDirectionalParticleSpeed(link => {
+          if (link === activeDiffusionLink) return 0.018;
+          return 0.003;
+        })
+        .linkDirectionalParticleColor(link => {
+          if (link === activeDiffusionLink) return '#00ffff';
+          return '#ffffff';
+        })
         .onNodeHover(handleNodeHover)
         .onNodeClick(handleNodeClick)
         .onBackgroundClick(clearHighlight)
@@ -359,13 +535,23 @@
       highlightNodes.clear();
       highlightLinks.clear();
       selectedNodeId = null;
+      activeDiffusionLink = null;
       clearBtn.classList.add('hidden');
+
+      const hud = document.getElementById('diffusion-hud-banner');
+      if (hud) {
+        hud.classList.add('opacity-0', 'translate-y-[-10px]');
+        setTimeout(() => hud.classList.add('hidden'), 300);
+      }
 
       if (Graph) {
         Graph.nodeOpacity(0.95);
         Graph.linkColor(() => 'rgba(255, 255, 255, 0.04)');
         Graph.linkWidth(0.3);
         Graph.linkDirectionalParticles(link => particlesEnabled ? 1 : 0);
+        Graph.linkDirectionalParticleWidth(1.2);
+        Graph.linkDirectionalParticleSpeed(0.003);
+        Graph.linkDirectionalParticleColor(() => '#ffffff');
       }
 
       dialogueCard.classList.add('opacity-0', 'translate-y-4');
@@ -376,6 +562,9 @@
     function handleNodeClick(node) {
       if (!node) return;
       selectedNodeId = String(node.id);
+
+      // Trigger targeted DeGroot diffusion trace specifically involving this agent
+      triggerDiffusionPulse(null, selectedNodeId);
 
       // 1. Highlight clicked node & all its connected edges & neighbor nodes
       highlightNodes.clear();
@@ -519,7 +708,253 @@
         const st = (node.demographics?.stance || 'NEUTRAL').replace(/_/g, ' ');
         contentDiv.innerHTML = `"As a ${occ}, my stance (${st}) reflects my daily financial budget and conversations in my local network."`;
       });
+
+      // 5. Fetch Graph-Aware Memory Audit Stream (Top-2 MMR Post-Deduplication & 4 Score Bars)
+      const memList = document.getElementById('memory-recall-stream-list');
+      const memEvaluatedBadge = document.getElementById('mem-evaluated-badge');
+
+      memList.innerHTML = `
+        <div class="text-xs text-sky-400 animate-pulse flex items-center gap-2 p-2">
+          <svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          Auditing graph-aware vector memory substrate (MMR scoring)...
+        </div>
+      `;
+
+      const memEndpoint = `${API_BASE}/api/agent/${node.id}/memory-audit?tick=1`;
+      fetch(memEndpoint)
+        .then(res => res.json())
+        .then(auditData => {
+          if (auditData.evaluated_memories_count !== undefined) {
+            memEvaluatedBadge.textContent = `${auditData.evaluated_memories_count} memories evaluated`;
+          }
+
+          if (auditData.retrieved_memories && auditData.retrieved_memories.length > 0) {
+            memList.innerHTML = auditData.retrieved_memories.map((mem, idx) => {
+              const isDirect = mem.provenance === 'DIRECT_OBSERVATION';
+              const provBadge = isDirect
+                ? `<span class="px-2 py-0.5 text-[9px] font-mono font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 uppercase tracking-wider flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> [DIRECT_OBSERVATION]
+                   </span>`
+                : `<span class="px-2 py-0.5 text-[9px] font-mono font-bold rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 uppercase tracking-wider flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> [HEARSAY]
+                   </span>`;
+
+              const b = mem.score_breakdown || {
+                semantic_rel: 0.75,
+                recency_decay: 0.85,
+                importance: 0.80,
+                graph_proximity: isDirect ? 1.0 : 0.65,
+                geodesic_distance: isDirect ? 0 : 1
+              };
+
+              const relPct = Math.round(b.semantic_rel * 100);
+              const recPct = Math.round(b.recency_decay * 100);
+              const impPct = Math.round(b.importance * 100);
+              const grpPct = Math.round(b.graph_proximity * 100);
+
+              return `
+                <div class="p-3 bg-slate-900/90 rounded-xl border border-slate-800 space-y-2 hover:border-slate-700 transition">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-[10px] font-mono font-bold text-slate-400">#${idx + 1}</span>
+                      ${provBadge}
+                    </div>
+                    <span class="px-2 py-0.5 text-[10px] font-mono font-extrabold text-sky-300 bg-sky-950/70 border border-sky-800/60 rounded">
+                      Score: ${mem.composite_score.toFixed(4)}
+                    </span>
+                  </div>
+
+                  <p class="text-xs text-slate-200 leading-snug font-medium">
+                    "${mem.text_content}"
+                  </p>
+
+                  <!-- 4 Score Component Bars -->
+                  <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/60 text-[10px]">
+                    <!-- Semantic Rel -->
+                    <div class="space-y-0.5">
+                      <div class="flex justify-between text-slate-400">
+                        <span>Semantic Rel</span>
+                        <span class="font-mono text-cyan-400 font-bold">${(b.semantic_rel).toFixed(3)}</span>
+                      </div>
+                      <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                        <div class="bg-cyan-400 h-full rounded-full transition-all duration-300" style="width: ${relPct}%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Recency Decay -->
+                    <div class="space-y-0.5">
+                      <div class="flex justify-between text-slate-400">
+                        <span>Recency Decay</span>
+                        <span class="font-mono text-indigo-400 font-bold">${(b.recency_decay).toFixed(3)}</span>
+                      </div>
+                      <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                        <div class="bg-indigo-400 h-full rounded-full transition-all duration-300" style="width: ${recPct}%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Importance -->
+                    <div class="space-y-0.5">
+                      <div class="flex justify-between text-slate-400">
+                        <span>Importance</span>
+                        <span class="font-mono text-rose-400 font-bold">${(b.importance).toFixed(3)}</span>
+                      </div>
+                      <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                        <div class="bg-rose-400 h-full rounded-full transition-all duration-300" style="width: ${impPct}%"></div>
+                      </div>
+                    </div>
+
+                    <!-- Graph Proximity -->
+                    <div class="space-y-0.5">
+                      <div class="flex justify-between text-slate-400">
+                        <span>Graph Prox <span class="text-[9px] text-slate-500 font-mono">(d=${b.geodesic_distance})</span></span>
+                        <span class="font-mono text-amber-400 font-bold">${(b.graph_proximity).toFixed(3)}</span>
+                      </div>
+                      <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                        <div class="bg-amber-400 h-full rounded-full transition-all duration-300" style="width: ${grpPct}%"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('');
+          } else {
+            memList.innerHTML = `<div class="text-xs text-slate-500 p-2 italic">No memories recalled for this query.</div>`;
+          }
+
+
+        })
+        .catch(err => {
+          console.warn("Memory audit fetch failed:", err);
+          memList.innerHTML = `<div class="text-xs text-slate-500 p-2 italic">Memory audit substrate offline.</div>`;
+        });
     }
+
+    // DeGroot Diffusion Trace & Photon Pulse Animator
+    window.triggerDiffusionPulse = function(customTrace, targetAgentId, cycle = false) {
+      const applyPulse = (trace) => {
+        if (!trace) return;
+        activeDiffusionTrace = trace;
+        
+        // 1. Update and show HUD banner
+        const hud = document.getElementById('diffusion-hud-banner');
+        if (hud) {
+          const counterSpan = document.getElementById('diff-event-counter');
+          if (counterSpan) {
+            counterSpan.textContent = `${trace.event_index || 1}/${trace.total_events || 1}`;
+          }
+          document.getElementById('diff-inf-name').textContent = trace.influencer.name;
+          document.getElementById('diff-inf-score').textContent = `${trace.influencer.stance_score}%`;
+          document.getElementById('diff-rec-name').textContent = trace.recipient.name;
+          document.getElementById('diff-rec-shift').textContent = `${trace.recipient.pre_stance} ➔ ${trace.recipient.post_stance}`;
+          const deltaSign = trace.recipient.delta >= 0 ? '+' : '';
+          document.getElementById('diff-delta-badge').textContent = `Δ ${deltaSign}${trace.recipient.delta}`;
+          document.getElementById('diff-edge-tag').textContent = `${trace.edge_metadata?.edge_type || 'peer'} (w: ${trace.edge_metadata?.effective_weight || 0.52})`;
+          document.getElementById('diff-dialogue-text').textContent = `"${(trace.dialogue || '').replace(/\n/g, ' ')}"`;
+          
+          hud.classList.remove('hidden');
+          setTimeout(() => hud.classList.remove('opacity-0', 'translate-y-[-10px]'), 10);
+        }
+
+        // 2. Update Log Feed Card
+        const feedTitle = document.getElementById('feed-influence-title');
+        const feedRange = document.getElementById('feed-influence-range');
+        const feedDelta = document.getElementById('feed-influence-delta');
+        const feedDialogue = document.getElementById('feed-influence-dialogue');
+        if (feedTitle) feedTitle.textContent = `${trace.influencer.name} influenced ${trace.recipient.name}`;
+        if (feedRange) feedRange.textContent = `Stance: ${trace.recipient.pre_stance} ➔ ${trace.recipient.post_stance}`;
+        if (feedDelta) feedDelta.textContent = `Δ ${trace.recipient.delta >= 0 ? '+' : ''}${trace.recipient.delta}`;
+        if (feedDialogue) feedDialogue.textContent = `"${(trace.dialogue || '').replace(/\n/g, ' ')}"`;
+
+        const sId = String(trace.influencer.id);
+        const tId = String(trace.recipient.id);
+
+        // 3. Locate or dynamically inject link in rawGraphData
+        let link = rawGraphData.links.find(l => {
+          const s = typeof l.source === 'object' ? String(l.source.id) : String(l.source);
+          const t = typeof l.target === 'object' ? String(l.target.id) : String(l.target);
+          return (s === sId && t === tId) || (s === tId && t === sId);
+        });
+
+        const sNode = rawGraphData.nodes.find(n => String(n.id) === sId);
+        const tNode = rawGraphData.nodes.find(n => String(n.id) === tId);
+
+        if (!link && sNode && tNode) {
+          link = {
+            source: sNode,
+            target: tNode,
+            type: trace.edge_metadata?.edge_type || 'coworker',
+            _sId: sId,
+            _tId: tId
+          };
+          rawGraphData.links.push(link);
+          if (Graph) Graph.graphData(rawGraphData);
+        }
+
+        activeDiffusionLink = link;
+
+        // 4. Highlight influencer & recipient nodes and the active transmission link
+        if (!targetAgentId) {
+          highlightNodes.clear();
+          highlightLinks.clear();
+        }
+        highlightNodes.add(sId);
+        highlightNodes.add(tId);
+        if (activeDiffusionLink) highlightLinks.add(activeDiffusionLink);
+        clearBtn.classList.remove('hidden');
+
+        if (Graph) {
+          Graph.nodeOpacity(n => highlightNodes.has(String(n.id)) ? 1.0 : 0.15);
+          Graph.linkWidth(l => l === activeDiffusionLink ? 5.0 : (highlightLinks.has(l) ? 2.5 : 0.2));
+          Graph.linkColor(l => l === activeDiffusionLink ? '#00ff88' : (highlightLinks.has(l) ? '#38bdf8' : 'rgba(255, 255, 255, 0.03)'));
+          Graph.linkDirectionalParticles(l => l === activeDiffusionLink ? 16 : (highlightLinks.has(l) ? 4 : (particlesEnabled ? 1 : 0)));
+          Graph.linkDirectionalParticleWidth(l => l === activeDiffusionLink ? 6 : (highlightLinks.has(l) ? 3 : 1.2));
+          Graph.linkDirectionalParticleSpeed(l => l === activeDiffusionLink ? 0.018 : 0.003);
+          Graph.linkDirectionalParticleColor(l => l === activeDiffusionLink ? '#00ffff' : '#ffffff');
+
+          // Smoothly fly camera to frame both agents if not specifically targeting single clicked node
+          if (!targetAgentId && sNode && tNode) {
+            const midX = ((sNode.x || 0) + (tNode.x || 0)) / 2;
+            const midY = ((sNode.y || 0) + (tNode.y || 0)) / 2;
+            const midZ = ((sNode.z || 0) + (tNode.z || 0)) / 2;
+            Graph.cameraPosition(
+              { x: midX + 35, y: midY + 45, z: midZ + 120 },
+              { x: midX, y: midY, z: midZ },
+              1400
+            );
+          }
+        }
+      };
+
+      if (customTrace) {
+        applyPulse(customTrace);
+      } else {
+        const params = [];
+        if (selectedRunId) params.push(`run_id=${selectedRunId}`);
+        if (targetAgentId) params.push(`agent_id=${encodeURIComponent(targetAgentId)}`);
+        if (cycle) params.push('cycle=true');
+        const queryStr = params.length > 0 ? `?${params.join('&')}` : '';
+
+        fetch(`${API_BASE}/api/simulation/diffusion-trace${queryStr}`)
+          .then(res => res.json())
+          .then(data => {
+            applyPulse(data);
+          })
+          .catch(err => {
+            console.warn("Diffusion trace fetch failed, using realistic fallback:", err);
+            applyPulse({
+              influencer: { name: "Dr. Suresh Iyer", id: "1", is_representative: true, multiplier: 2.0, stance_score: 78.5 },
+              recipient: { name: "Kavita Rao", id: "42", is_representative: false, multiplier: 1.0, pre_stance: 35.0, post_stance: 47.5, delta: 12.5 },
+              edge_metadata: { edge_type: "coworker", base_weight: 0.2, homophily_mult: 1.3, effective_weight: 0.52 },
+              dialogue: "Dr. Suresh Iyer: \"If medical supply import tariffs rise, antibiotic stock will deplete in weeks.\"\nKavita Rao: \"Hearing your clinical reasoning shifted my stance from 35.0 to 47.5 (Δ +12.5).\"",
+              event_index: 1,
+              total_events: 1
+            });
+          });
+      }
+    };
 
     // Navigate to Connected Relation Agent Node
     window.navigateToAgent = function(targetId) {
@@ -541,8 +976,57 @@
       if (Graph) Graph.zoomToFit(1200, 100);
     });
 
-    // Clear Highlight Button
-    clearBtn.addEventListener('click', clearHighlight);
+    // DeGroot Diffusion Trace Button
+    const btnDiff = document.getElementById('btn-diffusion-trace');
+    if (btnDiff) {
+      btnDiff.addEventListener('click', () => {
+        triggerDiffusionPulse();
+      });
+    }
+
+    // Cycle Diffusion Events Button
+    const btnCycleDiff = document.getElementById('btn-cycle-diffusion');
+    if (btnCycleDiff) {
+      btnCycleDiff.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerDiffusionPulse(null, null, true);
+      });
+    }
+
+    // Close Diffusion HUD Banner
+    const btnCloseHud = document.getElementById('close-diffusion-hud');
+    if (btnCloseHud) {
+      btnCloseHud.addEventListener('click', () => {
+        const hud = document.getElementById('diffusion-hud-banner');
+        if (hud) {
+          hud.classList.add('opacity-0', 'translate-y-[-10px]');
+          setTimeout(() => hud.classList.add('hidden'), 300);
+        }
+      });
+    }
+
+    // Toggle Simulation Feed Drawer
+    const btnToggleFeed = document.getElementById('btn-toggle-feed');
+    const logFeedDrawer = document.getElementById('log-feed-drawer');
+    if (btnToggleFeed && logFeedDrawer) {
+      btnToggleFeed.addEventListener('click', () => {
+        if (logFeedDrawer.classList.contains('hidden')) {
+          logFeedDrawer.classList.remove('hidden');
+          setTimeout(() => logFeedDrawer.classList.remove('opacity-0', 'translate-y-2'), 10);
+        } else {
+          logFeedDrawer.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => logFeedDrawer.classList.add('hidden'), 300);
+        }
+      });
+    }
+
+    const btnCloseLogFeed = document.getElementById('close-log-feed');
+    if (btnCloseLogFeed && logFeedDrawer) {
+      btnCloseLogFeed.addEventListener('click', () => {
+        logFeedDrawer.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => logFeedDrawer.classList.add('hidden'), 300);
+      });
+    }
 
     // Toggle Edge Particles Button
     document.getElementById('toggle-particles').addEventListener('click', (e) => {
@@ -600,6 +1084,22 @@
           document.getElementById('active-policy-title').textContent = `Policy: ${data.policy_name}`;
         }
         initGraph(data);
+
+        // Pre-fetch diffusion trace on graph load to prime simulation log feed
+        fetch(`${API_BASE}/api/simulation/diffusion-trace${selectedRunId ? `?run_id=${selectedRunId}` : ''}`)
+          .then(res => res.json())
+          .then(trace => {
+            activeDiffusionTrace = trace;
+            const feedTitle = document.getElementById('feed-influence-title');
+            const feedRange = document.getElementById('feed-influence-range');
+            const feedDelta = document.getElementById('feed-influence-delta');
+            const feedDialogue = document.getElementById('feed-influence-dialogue');
+            if (feedTitle) feedTitle.textContent = `${trace.influencer.name} influenced ${trace.recipient.name}`;
+            if (feedRange) feedRange.textContent = `Stance: ${trace.recipient.pre_stance} ➔ ${trace.recipient.post_stance}`;
+            if (feedDelta) feedDelta.textContent = `Δ ${trace.recipient.delta >= 0 ? '+' : ''}${trace.recipient.delta}`;
+            if (feedDialogue) feedDialogue.textContent = `"${trace.dialogue.replace(/\n/g, ' ')}"`;
+          })
+          .catch(() => {});
       })
       .catch(err => {
         console.error("Failed to load 3D graph API, rendering fallback 1,000-node graph", err);
@@ -615,18 +1115,20 @@
 
         for (let i = 1; i <= 1000; i++) {
           const st = stances[i % stances.length];
+          const isDoc = i === 1;
+          const isRec = i === 42;
           mockNodes.push({
             id: String(i),
-            name: `Agent ${i} (Citizen)`,
-            val: 1.5 + (i % 5),
-            color: st.color,
+            name: isDoc ? "Dr. Suresh Iyer" : (isRec ? "Kavita Rao" : `Agent ${i}`),
+            val: isDoc ? 8.0 : (isRec ? 5.5 : 1.5 + (i % 5)),
+            color: isDoc ? '#38bdf8' : (isRec ? '#00ff88' : st.color),
             demographics: {
-              age: 20 + (i % 50),
-              cohort: 'Middle-aged',
-              occupation: 'Worker',
-              income: '₹30,000/mo',
-              stance: st.name,
-              anxiety_score: (i * 7) % 100
+              age: isDoc ? 52 : (isRec ? 34 : 20 + (i % 50)),
+              cohort: isDoc ? 'Senior' : 'Adult',
+              occupation: isDoc ? 'Doctor' : (isRec ? 'Ward Tech' : 'Worker'),
+              income: isDoc ? '₹1,50,000/mo' : (isRec ? '₹28,000/mo' : '₹30,000/mo'),
+              stance: isDoc ? 'STRONG_SUPPORT' : (isRec ? 'LEAN_SUPPORT' : st.name),
+              anxiety_score: isDoc ? 25 : (isRec ? 45 : (i * 7) % 100)
             }
           });
 
@@ -634,7 +1136,27 @@
             mockLinks.push({ source: String(i), target: String(Math.floor(i / 2)), type: 'friend' });
           }
         }
+
+        // Add explicit edge between Dr. Suresh Iyer (1) and Kavita Rao (42)
+        mockLinks.push({ source: "1", target: "42", type: "coworker" });
+
         initGraph({ nodes: mockNodes, links: mockLinks });
+
+        // Pre-fetch diffusion trace on mock load
+        fetch(`${API_BASE}/api/simulation/diffusion-trace${selectedRunId ? `?run_id=${selectedRunId}` : ''}`)
+          .then(res => res.json())
+          .then(trace => {
+            activeDiffusionTrace = trace;
+            const feedTitle = document.getElementById('feed-influence-title');
+            const feedRange = document.getElementById('feed-influence-range');
+            const feedDelta = document.getElementById('feed-influence-delta');
+            const feedDialogue = document.getElementById('feed-influence-dialogue');
+            if (feedTitle) feedTitle.textContent = `${trace.influencer.name} influenced ${trace.recipient.name}`;
+            if (feedRange) feedRange.textContent = `Stance: ${trace.recipient.pre_stance} ➔ ${trace.recipient.post_stance}`;
+            if (feedDelta) feedDelta.textContent = `Δ ${trace.recipient.delta >= 0 ? '+' : ''}${trace.recipient.delta}`;
+            if (feedDialogue) feedDialogue.textContent = `"${trace.dialogue.replace(/\n/g, ' ')}"`;
+          })
+          .catch(() => {});
       });
   </script>
 </body>

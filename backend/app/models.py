@@ -148,7 +148,9 @@ class CrisisEvent(Base):
 # Database initialization helper
 import os
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DEFAULT_DB_PATH = os.path.join(BASE_DIR, "sociosim.db")
+KRATOS_DB_PATH = os.path.join(BASE_DIR, "kratos.db")
+SOCIOSIM_DB_PATH = os.path.join(BASE_DIR, "sociosim.db")
+DEFAULT_DB_PATH = KRATOS_DB_PATH if os.path.exists(KRATOS_DB_PATH) else (SOCIOSIM_DB_PATH if os.path.exists(SOCIOSIM_DB_PATH) else KRATOS_DB_PATH)
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

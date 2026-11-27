@@ -1,4 +1,4 @@
-# SocioSim Policy Library: A curated catalog of 100+ public policy scenarios.
+# KRATOS Policy Library: A curated catalog of 100+ public policy scenarios.
 
 POLICY_LIBRARY = {
     "Economy & Taxation": [
@@ -592,7 +592,7 @@ POLICY_LIBRARY = {
             "name": "Autonomous Police Drones",
             "description": "Deploy automated drones for aerial patrolling and traffic fine tracking in public plazas.",
             "severity": "Moderate",
-            "slateholders": ["Residents", "Police", "Privacy Advocates"],
+            "stakeholders": ["Residents", "Police", "Privacy Advocates"],
             "trade_offs": "Enforces laws with zero human bias, but sparks high public surveillance debates.",
             "suggested_metrics": ["Public Satisfaction", "Privacy Concern"]
         }

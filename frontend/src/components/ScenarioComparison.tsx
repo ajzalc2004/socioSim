@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { GitCompare, AlertCircle } from 'lucide-react';
+import { API_BASE } from '../config';
 
 interface SimulationListItem {
   id: number;
@@ -26,7 +27,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({ simulati
     if (runId1 && runId2) {
       setLoading(true);
       setError(null);
-      axios.get(`http://localhost:8000/api/simulations/${runId1}/compare/${runId2}`)
+      axios.get(`${API_BASE}/api/simulations/${runId1}/compare/${runId2}`)
         .then(response => {
           // Prepare merged data for charts
           const run1Metrics = response.data.run1.metrics;

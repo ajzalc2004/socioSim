@@ -4,6 +4,8 @@
 *.env
 **/.env
 **/.env.*
+!.env.example
+!**/.env.example
 test_gemini.py
 
 # Python / Cache
@@ -29,4 +31,6 @@ build/
 # Tool outputs / Artifacts
 graphify-out/
 .agents/
+data/
+backend/data/
 

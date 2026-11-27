@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { User, DollarSign, Activity, FileText, Share2, Users, Briefcase, Heart } from 'lucide-react';
+import { User, DollarSign, Activity, FileText, Share2, Users, Heart, Search, Brain } from 'lucide-react';
+import { API_BASE } from '../config';
+import { DEMOGRAPHIC_PERSONAS } from '../data/citizenPersonasData';
+import type { CitizenPersona } from '../data/citizenPersonasData';
 
 interface AgentState {
   agent_id: string;
@@ -22,232 +24,263 @@ interface AgentNetworkProps {
   selectedRunId: number | null;
 }
 
-interface EgoNode {
-  id: string;
-  name: string;
-  occupation: string;
-  stress: number;
-  approval: number;
-  is_representative: number;
-}
-
-interface EgoEdge {
-  source: string;
-  target: string;
-  type: string;
-}
-
-interface EgoNetworkData {
-  ego: EgoNode;
-  nodes: EgoNode[];
-  edges: EgoEdge[];
-}
-
 export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunId }) => {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentHistory, setAgentHistory] = useState<any>(null);
-  const [egoData, setEgoData] = useState<EgoNetworkData | null>(null);
-  const [loadingHistory, setLoadingHistory] = useState(false);
-  const [loadingEgo, setLoadingEgo] = useState(false);
-  const [occupationStats, setOccupationStats] = useState<any[]>([]);
+  const [memoryAudit, setMemoryAudit] = useState<any>(null);
+  const [loadingMemoryAudit, setLoadingMemoryAudit] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [stanceFilter, setStanceFilter] = useState<string>("All");
+
+  // Determine effective agent pool: live agents or rich demographic baseline personas
+  const isLiveRun = agents && agents.length > 0;
+  const effectiveAgents: AgentState[] = isLiveRun
+    ? agents
+    : DEMOGRAPHIC_PERSONAS.map(p => ({
+        agent_id: p.id,
+        name: p.name,
+        occupation: p.occupation,
+        stress: 25.0,
+        sentiment: 65.0,
+        approval: 50.0,
+        opinion: `Demographic Baseline: As a ${p.occupation} in ${p.location}, my priorities are ${p.goals}`,
+        action: `Balancing monthly household budget of ₹${p.expenses.toLocaleString()}.`,
+        is_representative: 1,
+        direct_impact: "Baseline",
+        affected_domains: ["Daily Routine", "Finances"],
+      }));
 
   // Default selection
   useEffect(() => {
-    // Select the first representative agent
-    const reps = agents.filter(a => a.is_representative === 1);
-    if (reps.length > 0 && !selectedAgentId) {
-      setSelectedAgentId(reps[0].agent_id);
-    } else if (agents.length > 0 && !selectedAgentId) {
-      setSelectedAgentId(agents[0].agent_id);
+    if (effectiveAgents.length > 0) {
+      const exists = effectiveAgents.some(a => a.agent_id === selectedAgentId);
+      if (!selectedAgentId || !exists) {
+        const firstRep = effectiveAgents.find(a => a.is_representative === 1);
+        setSelectedAgentId(firstRep ? firstRep.agent_id : effectiveAgents[0].agent_id);
+      }
     }
-  }, [agents]);
+  }, [effectiveAgents, selectedAgentId]);
 
-  // Load history and Ego network when selection changes
+  // Load history when selection changes
   useEffect(() => {
     if (selectedAgentId && selectedRunId) {
-      setLoadingHistory(true);
-      setLoadingEgo(true);
-      
       // Fetch history details
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agent/${selectedAgentId}`)
+      axios.get(`${API_BASE}/api/simulations/${selectedRunId}/agent/${selectedAgentId}`)
         .then(response => {
           setAgentHistory(response.data);
-          setLoadingHistory(false);
         })
         .catch(err => {
-          console.error(err);
-          setLoadingHistory(false);
+          console.error("Error fetching agent history:", err);
+          setAgentHistory(null);
         });
-
-      // Fetch ego network
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agent/${selectedAgentId}/ego`)
-        .then(response => {
-          setEgoData(response.data);
-          setLoadingEgo(false);
-        })
-        .catch(err => {
-          console.error(err);
-          setLoadingEgo(false);
-        });
+    } else {
+      setAgentHistory(null);
     }
   }, [selectedAgentId, selectedRunId]);
 
-  // Compute Occupation aggregates across all 1000 agents
+  // Load Memory Recall Audit breakdown for selected agent
   useEffect(() => {
-    if (selectedRunId) {
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agents`)
+    if (selectedAgentId) {
+      setLoadingMemoryAudit(true);
+      const url = selectedRunId
+        ? `${API_BASE}/api/agent/${selectedAgentId}/memory-audit?run_id=${selectedRunId}`
+        : `${API_BASE}/api/agent/${selectedAgentId}/memory-audit`;
+      axios.get(url)
         .then(response => {
-          const allAgents: AgentState[] = response.data;
-          
-          // Group by occupation
-          const groups: { [key: string]: { count: number; sum_app: number; sum_stress: number } } = {};
-          allAgents.forEach(a => {
-            // Simplify occupation titles for readability
-            let occ = a.occupation;
-            if (occ.includes("Farmer")) occ = "Farmer";
-            else if (occ.includes("Teacher")) occ = "Teacher";
-            else if (occ.includes("Driver")) occ = "Auto Driver";
-            else if (occ.includes("IT")) occ = "IT Engineer";
-            else if (occ.includes("Worker")) occ = "Construction Worker";
-            else if (occ.includes("Startup")) occ = "Founder";
-            else if (occ.includes("Tailoring") || occ.includes("Tailor")) occ = "Tailor";
-            else if (occ.includes("Pensioner") || occ.includes("Post Office")) occ = "Pensioner";
-            else if (occ.includes("Student")) occ = "Student";
-            else if (occ.includes("Delivery")) occ = "Delivery Partner";
-            else if (occ.includes("Domestic")) occ = "Domestic Help";
-            
-            if (!groups[occ]) {
-              groups[occ] = { count: 0, sum_app: 0, sum_stress: 0 };
-            }
-            groups[occ].count += 1;
-            groups[occ].sum_app += a.approval;
-            groups[occ].sum_stress += a.stress;
-          });
-          
-          const stats = Object.keys(groups).map(k => ({
-            name: k,
-            count: groups[k].count,
-            approval: Math.round(groups[k].sum_app / groups[k].count),
-            stress: Math.round(groups[k].sum_stress / groups[k].count)
-          }));
-          
-          setOccupationStats(stats.sort((a, b) => b.stress - a.stress));
+          setMemoryAudit(response.data);
+          setLoadingMemoryAudit(false);
         })
-        .catch(err => console.error(err));
+        .catch(err => {
+          console.debug("Error fetching memory audit:", err);
+          setMemoryAudit(null);
+          setLoadingMemoryAudit(false);
+        });
+    } else {
+      setMemoryAudit(null);
+      setLoadingMemoryAudit(false);
     }
-  }, [selectedRunId, agents]);
+  }, [selectedAgentId, selectedRunId]);
 
-  const activeAgent = agents.find(a => a.agent_id === selectedAgentId) || (egoData ? egoData.ego : null);
+
+
+  const activeAgent: AgentState | null = effectiveAgents.find(a => a.agent_id === selectedAgentId) || effectiveAgents[0] || null;
   
-  // Localized profile and latest dynamic metrics fetched from the agentHistory payload
-  const profileData = agentHistory?.profile || null;
+  // Find matching demographic persona fallback
+  const matchingPersona: CitizenPersona | undefined = DEMOGRAPHIC_PERSONAS.find(p => 
+    p.id === selectedAgentId || 
+    `agent_${p.id}` === selectedAgentId ||
+    (activeAgent && p.name.toLowerCase() === activeAgent.name.toLowerCase())
+  );
+
+  // Localized profile and latest dynamic metrics fetched from the agentHistory payload or persona
+  const profileData = agentHistory?.profile || (matchingPersona ? {
+    agent_id: matchingPersona.id,
+    name: matchingPersona.name,
+    occupation: matchingPersona.occupation,
+    age: matchingPersona.age,
+    gender: matchingPersona.gender,
+    location: matchingPersona.location,
+    state: matchingPersona.state || "Kerala",
+    religion: matchingPersona.religion || "Hindu",
+    goals: matchingPersona.goals,
+    personality: matchingPersona.personality,
+    income: matchingPersona.income,
+    expenses: matchingPersona.expenses,
+    savings: matchingPersona.savings,
+    values: matchingPersona.values || {
+      personal_freedom: 0.6,
+      national_security: 0.5,
+      economic_growth: 0.65,
+      environmental_protection: 0.5,
+      education_quality: 0.7,
+      social_welfare: 0.75
+    },
+    is_representative: 1
+  } : null);
+
   const latestState = agentHistory?.timeline && agentHistory.timeline.length > 0 
     ? agentHistory.timeline[agentHistory.timeline.length - 1] 
-    : null;
+    : (activeAgent ? {
+        income: profileData?.income || 25000,
+        expenses: profileData?.expenses || 18000,
+        cash: profileData?.savings || 35000,
+        stress: activeAgent.stress,
+        sentiment: activeAgent.sentiment,
+        approval: activeAgent.approval,
+        opinion: activeAgent.opinion,
+        action: activeAgent.action,
+        direct_impact: activeAgent.direct_impact || "Indirectly",
+        affected_domains: activeAgent.affected_domains || ["Finances", "Daily Routine"]
+      } : null);
 
-  // SVG Ego Network Generator Constants
-  const width = 500;
-  const height = 400;
-  const cx = width / 2;
-  const cy = height / 2;
-
-  // Position nodes radially
-  const getRadialNodes = () => {
-    if (!egoData || egoData.nodes.length === 0) return [];
+  // Filtered list of agents on the left panel
+  const filteredAgents = effectiveAgents.filter(a => {
+    if (a.is_representative !== 1) return false;
     
-    const nodes = [...egoData.nodes];
-    const egoNode = nodes.find(n => n.id === selectedAgentId);
-    const neighbors = nodes.filter(n => n.id !== selectedAgentId);
-    
-    const positionedNodes = [];
-    
-    // 1. Center Ego node
-    if (egoNode) {
-      positionedNodes.push({
-        ...egoNode,
-        x: cx,
-        y: cy,
-        r: 22,
-        color: '#0ea5e9' // sky-500
-      });
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchName = a.name.toLowerCase().includes(q);
+      const matchOcc = a.occupation.toLowerCase().includes(q);
+      if (!matchName && !matchOcc) return false;
     }
-    
-    // 2. Position outer neighbors
-    const count = neighbors.length;
-    const radius = 130;
-    
-    neighbors.forEach((node, idx) => {
-      const angle = (idx * 2 * Math.PI) / count;
-      const x = cx + radius * Math.cos(angle);
-      const y = cy + radius * Math.sin(angle);
-      
-      // Stance color
-      let color = '#94a3b8'; // grey
-      if (node.approval > 65) color = '#10b981'; // green-500
-      else if (node.approval < 35) color = '#ef4444'; // red-500
-      
-      positionedNodes.push({
-        ...node,
-        x,
-        y,
-        r: node.is_representative ? 15 : 10,
-        color
-      });
-    });
-    
-    return positionedNodes;
-  };
 
-  const getRelationColor = (type: string) => {
-    switch (type) {
-      case 'family': return '#22c55e'; // green-500
-      case 'friend': return '#eab308'; // yellow-500
-      case 'coworker': return '#3b82f6'; // blue-500
-      case 'union': return '#a855f7'; // purple-500
-      default: return '#64748b';
-    }
-  };
+    if (stanceFilter === "Supporting" && a.approval < 55) return false;
+    if (stanceFilter === "Opposing" && a.approval > 45) return false;
+    if (stanceFilter === "High Stress" && a.stress < 40) return false;
 
-  const positionedNodes = getRadialNodes();
-  const nodeMap = new Map(positionedNodes.map(n => [n.id, n]));
+    return true;
+  });
 
   return (
     <div className="space-y-6">
+      {/* Top Banner Context Notification */}
+      <div className="bg-slate-900 border border-slate-800 p-4 md:p-6 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-lg">
+        <div className="flex items-center gap-3">
+          <div className="p-3 bg-sky-500/10 text-sky-400 rounded-xl shrink-0">
+            <Users size={24} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-white flex items-center gap-2">
+              <span>Citizen Demographic Profiles & Stance Networks</span>
+              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full uppercase tracking-wider font-bold ${
+                isLiveRun 
+                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
+                  : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+              }`}>
+                {isLiveRun ? `Live Simulation #Run ${selectedRunId}` : 'Demographic Baseline Catalog'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {isLiveRun 
+                ? 'Inspecting real-time cognitive reasoning, social diffusion, and budget reactions from active simulation run.'
+                : 'Showing 20 representative demographic archetypes with census-grounded baseline budgets, belief systems, and life goals.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono text-slate-300">
+            <span className="text-slate-500">Total Society:</span> <strong className="text-white">1,000 Agents</strong>
+          </div>
+        </div>
+      </div>
+
       {/* Top Section: List & Bios */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left: Representative Selector */}
-        <div className="lg:col-span-1 p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col h-[650px]">
+        <div className="lg:col-span-1 p-5 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col h-[700px]">
           <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Users size={18} className="text-sky-400" />
-              <span>Key Citizens (Reps)</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">Select an opinion leader to view their social networks</p>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Users size={18} className="text-sky-400" />
+                <span>Representative Citizens ({filteredAgents.length})</span>
+              </h3>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">Key opinion leaders representing core demographic sectors</p>
+          </div>
+
+          {/* Search & Filter Bar */}
+          <div className="mt-4 space-y-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
+              <input
+                type="text"
+                placeholder="Search citizen or trade..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 pl-9 pr-3 py-2 rounded-xl text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 font-mono"
+              />
+            </div>
+
+            <div className="flex gap-1 p-1 bg-slate-950 border border-slate-800 rounded-xl text-[10px] font-bold">
+              {["All", "Supporting", "Opposing", "High Stress"].map(tab => (
+                <button
+                  key={tab}
+                  onClick={() => setStanceFilter(tab)}
+                  className={`flex-1 py-1 rounded-lg transition-all ${
+                    stanceFilter === tab
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
           </div>
           
-          <div className="flex-1 overflow-y-auto mt-6 space-y-2 pr-1">
-            {agents.filter(a => a.is_representative === 1).map((agent) => (
-              <button
-                key={agent.agent_id}
-                onClick={() => setSelectedAgentId(agent.agent_id)}
-                className={`w-full p-4 rounded-xl border text-left flex items-center justify-between transition-all ${
-                  selectedAgentId === agent.agent_id
-                    ? 'bg-sky-600/10 border-sky-500 shadow-md shadow-sky-950/20'
-                    : 'bg-slate-950 border-slate-850 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div>
-                  <h4 className="text-sm font-bold text-white">{agent.name}</h4>
-                  <p className="text-xs text-slate-400 mt-0.5">{agent.occupation}</p>
-                </div>
-                <div className="text-right border-l border-slate-800 pl-3">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Approval</div>
-                  <div className="text-xs font-bold text-sky-400 font-mono">
-                    {agent.approval.toFixed(0)}%
+          <div className="flex-1 overflow-y-auto mt-3 space-y-2 pr-1">
+            {filteredAgents.length === 0 ? (
+              <div className="text-center py-10 text-xs text-slate-500">
+                No citizens match your search filter.
+              </div>
+            ) : (
+              filteredAgents.map((agent) => (
+                <button
+                  key={agent.agent_id}
+                  onClick={() => setSelectedAgentId(agent.agent_id)}
+                  className={`w-full p-3.5 rounded-xl border text-left flex items-center justify-between transition-all ${
+                    selectedAgentId === agent.agent_id
+                      ? 'bg-sky-600/15 border-sky-500 shadow-md shadow-sky-950/20 ring-1 ring-sky-500/40'
+                      : 'bg-slate-950 border-slate-850 hover:bg-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="min-w-0 pr-2">
+                    <h4 className="text-sm font-bold text-white truncate">{agent.name}</h4>
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">{agent.occupation}</p>
                   </div>
-                </div>
-              </button>
-            ))}
+                  <div className="text-right border-l border-slate-800 pl-3 shrink-0">
+                    <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Approval</div>
+                    <div className={`text-xs font-bold font-mono ${
+                      agent.approval >= 55 ? 'text-emerald-400' :
+                      agent.approval <= 45 ? 'text-rose-400' : 'text-amber-400'
+                    }`}>
+                      {agent.approval.toFixed(0)}%
+                    </div>
+                  </div>
+                </button>
+              ))
+            )}
           </div>
         </div>
 
@@ -256,40 +289,40 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
           {activeAgent ? (
             <>
               {/* Header Bio */}
-              <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg">
+              <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg relative overflow-hidden">
                 <div className="flex flex-col md:flex-row justify-between items-start gap-4">
                   <div className="flex items-center gap-4">
-                    <div className="p-4 bg-sky-500/10 text-sky-400 rounded-2xl">
-                      <User size={32} />
+                    <div className="p-4 bg-sky-500/10 text-sky-400 rounded-2xl border border-sky-500/20">
+                      <User size={36} />
                     </div>
                     <div>
-                      <h3 className="text-xl font-bold text-white">{profileData?.name || activeAgent.name}</h3>
-                      <p className="text-sm text-sky-400">{profileData?.occupation || activeAgent.occupation}</p>
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400 mt-2">
+                      <h3 className="text-xl md:text-2xl font-bold text-white">{profileData?.name || activeAgent.name}</h3>
+                      <p className="text-sm font-semibold text-sky-400">{profileData?.occupation || activeAgent.occupation}</p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400 mt-2 font-mono">
                         {profileData?.age ? <span>Age: <strong className="text-slate-200">{profileData.age}</strong></span> : null}
                         {profileData?.gender ? <span>Gender: <strong className="text-slate-200">{profileData.gender}</strong></span> : null}
                         {profileData?.state ? <span>State: <strong className="text-slate-200">{profileData.state}</strong></span> : null}
-                        {profileData?.religion ? <span>Religion: <strong className="text-slate-200">{profileData.religion}</strong></span> : null}
-                        {profileData?.location ? <span>Ward: <strong className="text-slate-200">{profileData.location}</strong></span> : null}
+                        {profileData?.religion ? <span>Culture: <strong className="text-slate-200">{profileData.religion}</strong></span> : null}
+                        {profileData?.location ? <span>Location: <strong className="text-slate-200">{profileData.location}</strong></span> : null}
                       </div>
                     </div>
                   </div>
                   
-                  <div className="bg-slate-950 border border-slate-800 px-4 py-3 rounded-xl text-xs space-y-1 w-full md:w-auto font-mono">
-                    <div className="text-slate-500 font-medium">Agent Network Code</div>
+                  <div className="bg-slate-950 border border-slate-800 px-4 py-2.5 rounded-xl text-xs space-y-0.5 w-full md:w-auto font-mono">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase tracking-wider">Agent Node ID</div>
                     <div className="font-bold text-sky-400">{selectedAgentId}</div>
                   </div>
                 </div>
 
                 {profileData && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 pt-6 border-t border-slate-800 text-xs">
-                    <div>
-                      <span className="text-slate-500 font-bold block uppercase tracking-wider">Primary Concerns</span>
-                      <p className="text-slate-300 mt-1 leading-relaxed">{profileData.goals}</p>
+                    <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-850">
+                      <span className="text-slate-400 font-bold block uppercase tracking-wider text-[10px]">Primary Life Concerns</span>
+                      <p className="text-slate-200 mt-1.5 leading-relaxed font-mono">{profileData.goals}</p>
                     </div>
-                    <div>
-                      <span className="text-slate-500 font-bold block uppercase tracking-wider">Demographic Personality</span>
-                      <p className="text-slate-300 mt-1 leading-relaxed">{profileData.personality}</p>
+                    <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-850">
+                      <span className="text-slate-400 font-bold block uppercase tracking-wider text-[10px]">Demographic Mindset & Behavior</span>
+                      <p className="text-slate-200 mt-1.5 leading-relaxed font-mono">{profileData.personality}</p>
                     </div>
                   </div>
                 )}
@@ -300,28 +333,28 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
                 <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-4">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
                     <DollarSign size={16} className="text-emerald-400" />
-                    <span>Family Budget Pool</span>
+                    <span>Household Monthly Budget</span>
                   </h4>
                   
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                       <span className="text-[10px] text-slate-500 block uppercase font-bold tracking-wider">Income</span>
-                      <span className="text-sm font-bold text-white font-mono">₹{latestState?.income ?? profileData?.income ?? 0}</span>
+                      <span className="text-xs md:text-sm font-bold text-white font-mono">₹{Math.round(latestState?.income ?? profileData?.income ?? 0).toLocaleString()}</span>
                     </div>
                     <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                       <span className="text-[10px] text-slate-500 block uppercase font-bold tracking-wider">Expenses</span>
-                      <span className="text-sm font-bold text-white font-mono">₹{latestState?.expenses ?? profileData?.expenses ?? 0}</span>
+                      <span className="text-xs md:text-sm font-bold text-white font-mono">₹{Math.round(latestState?.expenses ?? profileData?.expenses ?? 0).toLocaleString()}</span>
                     </div>
                     <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                       <span className="text-[10px] text-slate-500 block uppercase font-bold tracking-wider">Savings Share</span>
-                      <span className="text-sm font-bold text-white font-mono">₹{latestState?.cash ?? profileData?.savings ?? 0}</span>
+                      <span className="text-xs md:text-sm font-bold text-white font-mono">₹{Math.round(latestState?.cash ?? profileData?.savings ?? 0).toLocaleString()}</span>
                     </div>
                   </div>
 
-                  <div className="flex justify-between text-xs pt-2">
-                    <span className="text-slate-400">Net Household Savings flow:</span>
-                    <span className={`font-bold font-mono ${((latestState?.income ?? 0) - (latestState?.expenses ?? 0)) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      ₹{((latestState?.income ?? 0) - (latestState?.expenses ?? 0)).toFixed(2)} / month
+                  <div className="flex justify-between text-xs pt-1 border-t border-slate-800/80">
+                    <span className="text-slate-400">Monthly Net Savings Buffer:</span>
+                    <span className={`font-bold font-mono ${((latestState?.income ?? profileData?.income ?? 0) - (latestState?.expenses ?? profileData?.expenses ?? 0)) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      ₹{Math.round((latestState?.income ?? profileData?.income ?? 0) - (latestState?.expenses ?? profileData?.expenses ?? 0)).toLocaleString()} / month
                     </span>
                   </div>
                 </div>
@@ -329,27 +362,33 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
                 <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-3">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
                     <Activity size={16} className="text-sky-400" />
-                    <span>State Indices</span>
+                    <span>Current Sentiment & Stress Indices</span>
                   </h4>
                   
-                  <div className="space-y-3 text-xs">
+                  <div className="space-y-3.5 text-xs pt-1">
                     <div>
-                      <div className="flex justify-between mb-1">
-                        <span className="text-slate-400 font-medium">Policy Approval</span>
-                        <span className="font-bold text-sky-400 font-mono">{(latestState?.approval ?? activeAgent.approval).toFixed(0)}%</span>
+                      <div className="flex justify-between mb-1.5 font-mono">
+                        <span className="text-slate-400 font-medium">Policy Approval Stance</span>
+                        <span className="font-bold text-sky-400">{(latestState?.approval ?? activeAgent.approval).toFixed(1)}%</span>
                       </div>
-                      <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                        <div className="bg-sky-500 h-full transition-all" style={{ width: `${latestState?.approval ?? activeAgent.approval}%` }}></div>
+                      <div className="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-800">
+                        <div 
+                          className="bg-gradient-to-r from-sky-500 to-indigo-500 h-full transition-all duration-500" 
+                          style={{ width: `${Math.max(5, Math.min(100, latestState?.approval ?? activeAgent.approval))}%` }}
+                        />
                       </div>
                     </div>
 
                     <div>
-                      <div className="flex justify-between mb-1">
-                        <span className="text-slate-400 font-medium">Stress Level</span>
-                        <span className="font-bold text-rose-400 font-mono">{(latestState?.stress ?? activeAgent.stress).toFixed(0)}%</span>
+                      <div className="flex justify-between mb-1.5 font-mono">
+                        <span className="text-slate-400 font-medium">Economic Anxiety / Stress</span>
+                        <span className="font-bold text-rose-400">{(latestState?.stress ?? activeAgent.stress).toFixed(1)}%</span>
                       </div>
-                      <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                        <div className="bg-rose-500 h-full transition-all" style={{ width: `${latestState?.stress ?? activeAgent.stress}%` }}></div>
+                      <div className="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-800">
+                        <div 
+                          className="bg-gradient-to-r from-amber-500 to-rose-500 h-full transition-all duration-500" 
+                          style={{ width: `${Math.max(5, Math.min(100, latestState?.stress ?? activeAgent.stress))}%` }}
+                        />
                       </div>
                     </div>
                   </div>
@@ -357,23 +396,22 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
               </div>
 
               {/* Cognitive Reasoning Internal State */}
-              {latestState && (latestState.direct_impact || latestState.affected_domains) && (
+              {latestState && (
                 <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-4">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
                     <Share2 size={16} className="text-sky-400" />
-                    <span>Cognitive Reasoning Stance</span>
+                    <span>Cognitive Reasoning & Affected Domains</span>
                   </h4>
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     <div className="p-4 bg-slate-950 rounded-xl border border-slate-850 space-y-1">
                       <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Direct Impact Level</span>
                       <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-block mt-1 ${
-                        latestState.direct_impact === "High" ? "bg-rose-500/10 text-rose-400 border border-rose-500/20" :
-                        latestState.direct_impact === "Medium" ? "bg-amber-500/10 text-amber-400 border border-amber-500/20" :
-                        latestState.direct_impact === "Low" ? "bg-yellow-500/10 text-yellow-400 border border-yellow-500/20" :
-                        "bg-slate-800 text-slate-400"
+                        latestState.direct_impact === "Directly" || latestState.direct_impact === "High" ? "bg-rose-500/10 text-rose-400 border border-rose-500/20" :
+                        latestState.direct_impact === "Indirectly" || latestState.direct_impact === "Medium" ? "bg-amber-500/10 text-amber-400 border border-amber-500/20" :
+                        "bg-sky-500/10 text-sky-400 border border-sky-500/20"
                       }`}>
-                        {latestState.direct_impact || "None"}
+                        {latestState.direct_impact || "Indirectly"}
                       </span>
                     </div>
 
@@ -382,12 +420,12 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         {latestState.affected_domains && latestState.affected_domains.length > 0 ? (
                           latestState.affected_domains.map((dom: string, i: number) => (
-                            <span key={i} className="px-2 py-0.5 rounded bg-sky-950/40 text-sky-400 border border-sky-900/30 font-semibold text-[10px]">
+                            <span key={i} className="px-2 py-0.5 rounded bg-sky-950/40 text-sky-400 border border-sky-900/30 font-semibold text-[10px] font-mono">
                               {dom}
                             </span>
                           ))
                         ) : (
-                          <span className="text-slate-600 italic">No specific domains flagged</span>
+                          <span className="text-slate-500 text-[10px] italic">Daily Routine, General Livelihood</span>
                         )}
                       </div>
                     </div>
@@ -399,18 +437,18 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
               {profileData && profileData.values && Object.keys(profileData.values).length > 0 && (
                 <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-4">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Heart size={16} className="text-rose-450 text-rose-400" />
+                    <Heart size={16} className="text-rose-400" />
                     <span>Internal Belief System (Values Priorities)</span>
                   </h4>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
                     {Object.entries(profileData.values).map(([valKey, valWeight]: [string, any]) => {
                       const formattedName = valKey.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
                       return (
-                        <div key={valKey} className="p-3 bg-slate-950 rounded-xl border border-slate-850 space-y-1">
-                          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block leading-tight">{formattedName}</span>
+                        <div key={valKey} className="p-3 bg-slate-950 rounded-xl border border-slate-850 space-y-1.5">
+                          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block leading-tight">{formattedName}</span>
                           <div className="flex justify-between items-center mt-1">
-                            <span className="font-bold text-white font-mono">{(valWeight * 100).toFixed(0)}%</span>
-                            <span className={`w-2 h-2 rounded-full ${
+                            <span className="font-bold text-white font-mono">{(Number(valWeight) * 100).toFixed(0)}%</span>
+                            <span className={`w-2.5 h-2.5 rounded-full ${
                               valWeight >= 0.8 ? "bg-emerald-500 shadow shadow-emerald-500/50" :
                               valWeight >= 0.6 ? "bg-sky-500 shadow shadow-sky-500/50" :
                               valWeight >= 0.4 ? "bg-amber-500 shadow shadow-amber-500/50" :
@@ -424,12 +462,12 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
                 </div>
               )}
 
-              {/* Render Opinion if available */}
+              {/* Character Opinion Statement & Reflection */}
               {latestState?.opinion && (
                 <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-4">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
                     <FileText size={16} className="text-sky-400" />
-                    <span>Diary Reflection</span>
+                    <span>Citizen Perspective & Action Reflection</span>
                   </h4>
                   <div className="p-4 bg-slate-950 border border-slate-850 rounded-xl space-y-3">
                     <div>
@@ -438,214 +476,137 @@ export const AgentNetwork: React.FC<AgentNetworkProps> = ({ agents, selectedRunI
                     </div>
                     {latestState.action && (
                       <div className="border-t border-slate-900 pt-3">
-                        <div className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider mb-1 font-mono">Action Plan</div>
+                        <div className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider mb-1 font-mono">Planned Action</div>
                         <p className="text-sm text-slate-200 font-mono">"{latestState.action}"</p>
                       </div>
                     )}
                   </div>
                 </div>
               )}
+
+              {/* Memory Recall Stream Card (Graph-Aware Vector Memory Substrate) */}
+              <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Brain size={18} className="text-emerald-400" />
+                      <span>Memory Recall Stream (Vector + Graph Substrate)</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Auditable scoring: semantic relevance, recency decay, importance, and social network proximity
+                    </p>
+                  </div>
+                  {memoryAudit && (
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300">
+                        Evaluated: <strong className="text-sky-400">{memoryAudit.evaluated_memories_count || 0}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {loadingMemoryAudit ? (
+                  <div className="p-6 text-center text-xs text-slate-500 font-mono">
+                    Querying graph-aware vector memory substrate...
+                  </div>
+                ) : memoryAudit?.retrieved_memories && memoryAudit.retrieved_memories.length > 0 ? (
+                  <div className="space-y-4">
+                    {memoryAudit.retrieved_memories.map((mem: any, idx: number) => {
+                      const isDirect = mem.provenance === "DIRECT_OBSERVATION";
+                      const breakdown = mem.score_breakdown || {};
+                      return (
+                        <div key={idx} className="p-4 bg-slate-950 rounded-xl border border-slate-800/90 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-slate-500 font-mono text-xs font-bold">#{idx + 1}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wider font-mono uppercase ${
+                                  isDirect
+                                    ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
+                                    : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
+                                }`}
+                              >
+                                [{mem.provenance}]
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 font-mono text-xs">
+                              <span className="text-slate-400 text-[11px]">Composite Score:</span>
+                              <span className="px-2 py-0.5 rounded bg-sky-950/60 text-sky-400 border border-sky-800/40 font-bold">
+                                {Number(mem.composite_score || 0).toFixed(3)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-slate-200 font-mono leading-relaxed bg-slate-900/60 p-3 rounded-lg border border-slate-800/60">
+                            "{mem.text_content}"
+                          </p>
+
+                          {/* 4 Score Component Bars */}
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-1 text-[10px] font-mono">
+                            <div className="p-2 bg-slate-900/80 rounded-lg border border-slate-800/80 space-y-1">
+                              <div className="flex justify-between text-slate-400">
+                                <span>Semantic Rel</span>
+                                <span className="font-bold text-sky-300">{(Number(breakdown.semantic_rel || 0) * 100).toFixed(0)}%</span>
+                              </div>
+                              <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                                <div className="bg-sky-400 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, Number(breakdown.semantic_rel || 0) * 100))}%` }}></div>
+                              </div>
+                            </div>
+
+                            <div className="p-2 bg-slate-900/80 rounded-lg border border-slate-800/80 space-y-1">
+                              <div className="flex justify-between text-slate-400">
+                                <span>Recency Decay</span>
+                                <span className="font-bold text-amber-300">{(Number(breakdown.recency_decay || 0) * 100).toFixed(0)}%</span>
+                              </div>
+                              <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                                <div className="bg-amber-400 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, Number(breakdown.recency_decay || 0) * 100))}%` }}></div>
+                              </div>
+                            </div>
+
+                            <div className="p-2 bg-slate-900/80 rounded-lg border border-slate-800/80 space-y-1">
+                              <div className="flex justify-between text-slate-400">
+                                <span>Importance</span>
+                                <span className="font-bold text-rose-300">{(Number(breakdown.importance || 0) * 100).toFixed(0)}%</span>
+                              </div>
+                              <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                                <div className="bg-rose-400 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, Number(breakdown.importance || 0) * 100))}%` }}></div>
+                              </div>
+                            </div>
+
+                            <div className="p-2 bg-slate-900/80 rounded-lg border border-slate-800/80 space-y-1">
+                              <div className="flex justify-between text-slate-400">
+                                <span>Graph Prox</span>
+                                <span className="font-bold text-emerald-300">
+                                  {(Number(breakdown.graph_proximity || 0) * 100).toFixed(0)}% {breakdown.geodesic_distance !== undefined ? `(d=${breakdown.geodesic_distance})` : ''}
+                                </span>
+                              </div>
+                              <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-slate-800">
+                                <div className="bg-emerald-400 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, Number(breakdown.graph_proximity || 0) * 100))}%` }}></div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+
+                  </div>
+                ) : (
+                  <div className="p-4 bg-slate-950 rounded-xl border border-slate-850 text-xs text-slate-500 font-mono text-center">
+                    No memories retrieved for this agent context.
+                  </div>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex items-center justify-center p-12 bg-slate-900 border border-slate-800 rounded-2xl h-80 text-slate-500">
-              Select a citizen to view details.
+              Select an agent from the left panel to inspect their detailed profile.
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom Section: Ego Network & Demographic Statistics */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Ego Network Visualizer: 2/3 width */}
-        <div className="lg:col-span-2 p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col justify-between">
-          <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Share2 size={20} className="text-sky-400" />
-              <span>Ego-Network Graph Visualizer</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Showing direct relationships of focused agent. Clicking outer nodes traverses the 1000-citizen web.
-            </p>
-          </div>
-
-          <div className="flex flex-col md:flex-row items-center gap-6 mt-6">
-            {/* SVG container */}
-            <div className="bg-slate-950 rounded-2xl border border-slate-855 overflow-hidden flex items-center justify-center w-full md:w-[500px] h-[400px] relative shadow-inner">
-              {loadingEgo ? (
-                <div className="text-sm text-slate-500">Recalculating network links...</div>
-              ) : egoData && positionedNodes.length > 0 ? (
-                <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`}>
-                  {/* Draw edges lines */}
-                  {egoData.edges.map((edge, i) => {
-                    const sourceNode = nodeMap.get(edge.source);
-                    const targetNode = nodeMap.get(edge.target);
-                    if (!sourceNode || !targetNode) return null;
-                    return (
-                      <line
-                        key={i}
-                        x1={sourceNode.x}
-                        y1={sourceNode.y}
-                        x2={targetNode.x}
-                        y2={targetNode.y}
-                        stroke={getRelationColor(edge.type)}
-                        strokeWidth={edge.type === 'family' ? 2.5 : 1.5}
-                        strokeOpacity={0.65}
-                      />
-                    );
-                  })}
-
-                  {/* Draw nodes circles */}
-                  {positionedNodes.map((node) => (
-                    <g key={node.id} className="cursor-pointer group" onClick={() => setSelectedAgentId(node.id)}>
-                      <circle
-                        cx={node.x}
-                        cy={node.y}
-                        r={node.r}
-                        fill={node.color}
-                        stroke="#0f172a"
-                        strokeWidth={2}
-                        className="transition-all duration-300 hover:scale-125 hover:stroke-white"
-                      />
-                      {/* Node labels for representatives or central nodes */}
-                      {(node.is_representative || node.id === selectedAgentId) && (
-                        <text
-                          x={node.x}
-                          y={node.y + node.r + 14}
-                          fill="#f8fafc"
-                          fontSize="9"
-                          fontWeight="bold"
-                          textAnchor="middle"
-                          className="pointer-events-none select-none font-mono"
-                        >
-                          {node.name.split(" ")[0]}
-                        </text>
-                      )}
-                      {/* Hover Tooltip equivalent inside SVG */}
-                      <title>{`${node.name}\n${node.occupation}\nStress: ${node.stress.toFixed(0)}%\nApproval: ${node.approval.toFixed(0)}%`}</title>
-                    </g>
-                  ))}
-                </svg>
-              ) : (
-                <div className="text-sm text-slate-500">No network data.</div>
-              )}
-            </div>
-
-            {/* Network Legend */}
-            <div className="flex-1 space-y-4">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Relationship Legend</span>
-              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-1 bg-[#22c55e]"></div>
-                  <span className="text-slate-300">Family (0.4 influence)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-1 bg-[#eab308]"></div>
-                  <span className="text-slate-300">Friend (0.3 influence)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-1 bg-[#3b82f6]"></div>
-                  <span className="text-slate-300">Coworker (0.2 influence)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-1 bg-[#a855f7]"></div>
-                  <span className="text-slate-300">Union (0.15 influence)</span>
-                </div>
-              </div>
-
-              <div className="p-4 bg-slate-950 border border-slate-850 rounded-xl space-y-2 mt-4">
-                <span className="text-[10px] text-sky-400 font-bold block uppercase tracking-wider">Social Stance Colors</span>
-                <div className="flex items-center gap-4 text-xs font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#10b981]"></div>
-                    <span>Approve (&gt;65%)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#ef4444]"></div>
-                    <span>Oppose (&lt;35%)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#94a3b8]"></div>
-                    <span>Neutral</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Occupation Aggregates: 1/3 width */}
-        <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col h-[500px]">
-          <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Briefcase size={20} className="text-sky-400" />
-              <span>Demographic Averages</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">Aggregated approval vs stress metrics across the 1000 agents</p>
-          </div>
-
-          <div className="flex-1 overflow-y-auto mt-6 space-y-3 pr-1">
-            {occupationStats.map((stat, i) => (
-              <div key={i} className="p-3 bg-slate-950 rounded-xl border border-slate-850 space-y-2">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="font-bold text-white truncate max-w-[140px]">{stat.name}</span>
-                  <span className="text-slate-500 text-[10px] font-mono">n={stat.count}</span>
-                </div>
-                
-                <div className="grid grid-cols-2 gap-4 text-[11px] font-mono">
-                  <div>
-                    <div className="flex justify-between text-slate-400 mb-0.5">
-                      <span>Approval:</span>
-                      <span className="font-bold text-sky-400">{stat.approval}%</span>
-                    </div>
-                    <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-                      <div className="bg-sky-500 h-full" style={{ width: `${stat.approval}%` }}></div>
-                    </div>
-                  </div>
-                  
-                  <div>
-                    <div className="flex justify-between text-slate-400 mb-0.5">
-                      <span>Stress:</span>
-                      <span className={`font-bold ${stat.stress > 55 ? 'text-rose-400' : 'text-emerald-400'}`}>{stat.stress}%</span>
-                    </div>
-                    <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-                      <div className="bg-rose-500 h-full" style={{ width: `${stat.stress}%` }}></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Stance history timeline of selected agent */}
-      <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg">
-        <h4 className="text-sm font-bold text-white mb-4">Focused Agent Trajectory Timeline</h4>
-        
-        <div className="h-60 w-full">
-          {loadingHistory ? (
-            <div className="flex items-center justify-center h-full text-slate-500 text-sm">
-              Loading agent history...
-            </div>
-          ) : agentHistory?.timeline && agentHistory.timeline.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={agentHistory.timeline} margin={{ top: 5, right: 10, left: -25, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="step" stroke="#94a3b8" tickFormatter={(tick) => `Day ${tick}`} />
-                <YAxis stroke="#94a3b8" domain={[0, 100]} />
-                <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc' }} />
-                <Line type="monotone" dataKey="approval" name="Approval" stroke="#0284c7" strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="stress" name="Stress" stroke="#f43f5e" strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="sentiment" name="Sentiment" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="flex items-center justify-center h-full text-slate-500 text-sm">
-              No timeline steps recorded. Advance the simulation.
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 };
+

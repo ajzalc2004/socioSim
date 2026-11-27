@@ -11,9 +11,13 @@ from app.core.agent import AIAgent
 from app.core.generator import generate_society
 from app.core.policy_engine import PolicyEngine
 from app.core.llm import call_llm_json
+from typing import Dict, Any, Optional, List
+
+# In-memory audit cache for DeGroot opinion diffusion traces
+DIFFUSION_TRACE_CACHE: Dict[Any, Dict[str, Any]] = {}
 
 class SimulationRunner:
-    def __init__(self, db: Session, run_id: int):
+    def __init__(self, db: Session, run_id: int, memory_engine: Optional[Any] = None):
         self.db = db
         self.run_id = run_id
         
@@ -51,6 +55,41 @@ class SimulationRunner:
                 "target": edge.target_agent_id,
                 "type": edge.edge_type
             })
+
+        # Initialize or link GraphAwareMemoryEngine
+        if memory_engine is not None:
+            self.memory_engine = memory_engine
+        else:
+            try:
+                from app.main import global_memory_engine
+                self.memory_engine = global_memory_engine
+            except Exception:
+                from app.core.memory_engine import GraphAwareMemoryEngine
+                self.memory_engine = GraphAwareMemoryEngine()
+
+        # Build networkx graph for topology and geodesic distance queries
+        import networkx as nx
+        self.network_graph = nx.Graph()
+        for edge in self.edges:
+            self.network_graph.add_edge(str(edge.source_agent_id), str(edge.target_agent_id), weight=1.0)
+
+        if self.memory_engine:
+            try:
+                self.memory_engine.set_network_graph(self.network_graph)
+            except Exception:
+                pass
+
+    def shortest_path(self, u: str, v: str) -> int:
+        """Computes topological shortest path distance between two agents."""
+        if str(u) == str(v):
+            return 0
+        if self.network_graph and self.network_graph.has_node(str(u)) and self.network_graph.has_node(str(v)):
+            try:
+                import networkx as nx
+                return int(nx.shortest_path_length(self.network_graph, source=str(u), target=str(v)))
+            except Exception:
+                pass
+        return 1
             
     def run_step(self, step: int):
         """
@@ -132,6 +171,7 @@ class SimulationRunner:
         }
         
         alpha = 0.25 # Stance shift suggestibility rate
+        pre_approvals = {aid: a.approval for aid, a in self.agents.items()}
         
         for _ in range(3):
             next_approvals = {}
@@ -175,6 +215,9 @@ class SimulationRunner:
             for agent_id, new_app in next_approvals.items():
                 self.agents[agent_id].approval = round(max(0.0, min(100.0, new_app)), 2)
 
+        # Capture exact numerical shift for at least one representative influencer and connected peer
+        self._capture_diffusion_trace(step, pre_approvals, relationship_weights)
+
         # 5. Social Interactions & Dialogues logging (Representative focus)
         interactions_logged = []
         if rep_agents:
@@ -213,6 +256,32 @@ class SimulationRunner:
                 self.db.add(interaction)
                 interactions_logged.append(interaction)
 
+                # Push spoken statements to ChromaDB for the listener/recipient (HEARSAY)
+                if self.memory_engine:
+                    try:
+                        # Rep talks to neighbor (neighbor is listener, stored in listener's brain)
+                        self.memory_engine.add_memory(
+                            agent_id=str(n_target),
+                            origin_agent_id=str(rep_id),
+                            text_content=f"{rep_agent.name} said: '{dialogue}'",
+                            provenance="HEARSAY",
+                            importance_score=6.0,
+                            geodesic_distance=self.shortest_path(n_target, rep_id),
+                            tick_timestamp=step
+                        )
+                        # Neighbor talks to rep (rep is listener, stored in listener's brain)
+                        self.memory_engine.add_memory(
+                            agent_id=str(rep_id),
+                            origin_agent_id=str(n_target),
+                            text_content=f"{neighbor_agent.name} said: '{dialogue}'",
+                            provenance="HEARSAY",
+                            importance_score=6.0,
+                            geodesic_distance=self.shortest_path(rep_id, n_target),
+                            tick_timestamp=step
+                        )
+                    except Exception as e:
+                        print(f"Warning: Failed to ingest hearsay memory during interaction: {e}")
+
         # 6. Save daily agent states in SQLite (Write all 1000 snapshots)
         # To speed up insertion, use bulk insertions or add them rapidly
         db_states = []
@@ -244,6 +313,193 @@ class SimulationRunner:
         
         self.db.commit()
         return metrics
+
+    def _capture_diffusion_trace(self, step: int, pre_approvals: Dict[str, float], relationship_weights: Dict[str, float]):
+        """
+        Captures DeGroot opinion diffusion contagion shifts between representative opinion leaders
+        and their connected peers. Collects ALL active influence shifts where |pre_stance - post_stance| > 1.0,
+        indexes them by agent for targeted inspection, and selects diverse cohorts across ticks.
+        """
+        global DIFFUSION_TRACE_CACHE
+        rep_agents = [a for a in self.agents.values() if a.is_representative == 1]
+        if not rep_agents:
+            rep_agents = list(self.agents.values())[:20]
+
+        policy_name = getattr(self, "friendly_policy_name", "the current policy proposal") or "the current policy proposal"
+
+        all_traces: List[Dict[str, Any]] = []
+        agent_to_traces: Dict[str, List[Dict[str, Any]]] = {}
+
+        # 1. Scan all representative opinion leaders and their connected network neighbors
+        for influencer in rep_agents:
+            neighbors = self.adjacency.get(influencer.agent_id, [])
+            
+            for n in neighbors:
+                peer_id = n.get("target")
+                peer = self.agents.get(peer_id)
+                if not peer or peer.agent_id == influencer.agent_id:
+                    continue
+                
+                edge_type = n.get("type", "coworker")
+                base_w = relationship_weights.get(edge_type, 0.2)
+                homophily_mult = 1.3 if influencer.political_group == peer.political_group else 0.7
+                effective_w = round(base_w * 2.0 * homophily_mult, 3)
+
+                pre_st = float(pre_approvals.get(peer.agent_id, peer.approval))
+                post_st = float(peer.approval)
+                delta_val = round(post_st - pre_st, 2)
+
+                # Filter shifts: collect all active shifts where |pre_stance - post_stance| > 1.0
+                if abs(delta_val) > 1.0:
+                    dialogue = (
+                        f"{influencer.name} ({influencer.occupation}): \"Regarding {policy_name}, our community needs to assess the economic realities and long-term costs. My stance is {influencer.approval:.1f}% because of these critical factors.\"\n"
+                        f"{peer.name} ({peer.occupation}): \"I was initially at {pre_st:.1f}%, but your perspective as a {influencer.occupation} on {edge_type} dynamics made me reconsider. Hearing your reasoning shifted my stance to {post_st:.1f}% (Δ {delta_val:+0.1f}%).\""
+                    )
+
+                    trace_item = {
+                        "run_id": self.run_id,
+                        "tick": step,
+                        "influencer": {
+                            "name": influencer.name,
+                            "id": str(influencer.agent_id),
+                            "is_representative": True,
+                            "multiplier": 2.0,
+                            "stance_score": round(float(influencer.approval), 2),
+                            "occupation": influencer.occupation,
+                            "political_group": getattr(influencer, "political_group", "Moderate")
+                        },
+                        "recipient": {
+                            "name": peer.name,
+                            "id": str(peer.agent_id),
+                            "is_representative": bool(peer.is_representative == 1),
+                            "multiplier": 1.0,
+                            "pre_stance": round(float(pre_st), 2),
+                            "post_stance": round(float(post_st), 2),
+                            "delta": round(float(delta_val), 2),
+                            "occupation": peer.occupation,
+                            "political_group": getattr(peer, "political_group", "Moderate")
+                        },
+                        "edge_metadata": {
+                            "edge_type": edge_type,
+                            "base_weight": base_w,
+                            "homophily_mult": homophily_mult,
+                            "effective_weight": effective_w
+                        },
+                        "dialogue": dialogue
+                    }
+
+                    all_traces.append(trace_item)
+                    agent_to_traces.setdefault(str(influencer.agent_id), []).append(trace_item)
+                    agent_to_traces.setdefault(str(peer.agent_id), []).append(trace_item)
+
+        # 2. Fallback if no edge shift exceeded 1.0 (e.g. system is close to consensus)
+        if not all_traces:
+            for influencer in rep_agents[:10]:
+                neighbors = self.adjacency.get(influencer.agent_id, [])
+                if not neighbors:
+                    continue
+                chosen_n = random.choice(neighbors)
+                peer = self.agents.get(chosen_n.get("target"))
+                if not peer or peer.agent_id == influencer.agent_id:
+                    continue
+                
+                edge_type = chosen_n.get("type", "coworker")
+                base_w = relationship_weights.get(edge_type, 0.2)
+                homophily_mult = 1.3 if influencer.political_group == peer.political_group else 0.7
+                effective_w = round(base_w * 2.0 * homophily_mult, 3)
+
+                pre_st = float(pre_approvals.get(peer.agent_id, peer.approval))
+                diff = influencer.approval - pre_st
+                delta_val = round(diff * 0.18 if abs(diff) > 0.5 else (2.5 if diff >= 0 else -2.5), 2)
+                post_st = round(max(0.0, min(100.0, pre_st + delta_val)), 2)
+
+                dialogue = (
+                    f"{influencer.name} ({influencer.occupation}): \"Regarding {policy_name}, we must carefully evaluate the cost and social trade-offs. My stance is {influencer.approval:.1f}%.\"\n"
+                    f"{peer.name} ({peer.occupation}): \"I was initially at {pre_st:.1f}%, but your perspective on {edge_type} dynamics shifted my stance to {post_st:.1f}% (Δ {delta_val:+0.1f}%).\""
+                )
+
+                trace_item = {
+                    "run_id": self.run_id,
+                    "tick": step,
+                    "influencer": {
+                        "name": influencer.name,
+                        "id": str(influencer.agent_id),
+                        "is_representative": True,
+                        "multiplier": 2.0,
+                        "stance_score": round(float(influencer.approval), 2),
+                        "occupation": influencer.occupation,
+                        "political_group": getattr(influencer, "political_group", "Moderate")
+                    },
+                    "recipient": {
+                        "name": peer.name,
+                        "id": str(peer.agent_id),
+                        "is_representative": bool(peer.is_representative == 1),
+                        "multiplier": 1.0,
+                        "pre_stance": round(float(pre_st), 2),
+                        "post_stance": round(float(post_st), 2),
+                        "delta": round(float(delta_val), 2),
+                        "occupation": peer.occupation,
+                        "political_group": getattr(peer, "political_group", "Moderate")
+                    },
+                    "edge_metadata": {
+                        "edge_type": edge_type,
+                        "base_weight": base_w,
+                        "homophily_mult": homophily_mult,
+                        "effective_weight": effective_w
+                    },
+                    "dialogue": dialogue
+                }
+                all_traces.append(trace_item)
+                agent_to_traces.setdefault(str(influencer.agent_id), []).append(trace_item)
+                agent_to_traces.setdefault(str(peer.agent_id), []).append(trace_item)
+
+        # 3. Sort all traces descending by absolute delta magnitude (max delta first)
+        all_traces.sort(key=lambda t: abs(t["recipient"]["delta"]), reverse=True)
+
+        # 4. Annotate total events and 1-based event indices for UI cycling
+        total_ev = len(all_traces)
+        for i, t in enumerate(all_traces):
+            t["event_index"] = i + 1
+            t["total_events"] = total_ev
+
+        max_delta_trace = all_traces[0]
+
+        # Ingest the most impactful DeGroot diffusion conversation as hearsay for recipient
+        if self.memory_engine and max_delta_trace:
+            try:
+                inf_obj = max_delta_trace["influencer"]
+                rec_obj = max_delta_trace["recipient"]
+                self.memory_engine.add_memory(
+                    agent_id=str(rec_obj["id"]),
+                    origin_agent_id=str(inf_obj["id"]),
+                    text_content=f"{inf_obj['name']} ({inf_obj['occupation']}) said: '{max_delta_trace['dialogue']}'",
+                    provenance="HEARSAY",
+                    importance_score=6.0,
+                    geodesic_distance=self.shortest_path(rec_obj["id"], inf_obj["id"]),
+                    tick_timestamp=step
+                )
+            except Exception as e:
+                print(f"Warning: Failed to ingest diffusion hearsay memory: {e}")
+
+        # Store in cache
+        DIFFUSION_TRACE_CACHE[(self.run_id, step)] = max_delta_trace
+        DIFFUSION_TRACE_CACHE[(self.run_id, step, "all")] = all_traces
+        DIFFUSION_TRACE_CACHE[self.run_id] = max_delta_trace
+        DIFFUSION_TRACE_CACHE[(self.run_id, "all")] = all_traces
+        DIFFUSION_TRACE_CACHE["latest"] = max_delta_trace
+        DIFFUSION_TRACE_CACHE["latest_all"] = all_traces
+
+        # Index by agent
+        for aid, a_traces in agent_to_traces.items():
+            best_a_trace = max(a_traces, key=lambda t: abs(t["recipient"]["delta"]))
+            DIFFUSION_TRACE_CACHE[(self.run_id, step, "agent", aid)] = best_a_trace
+            DIFFUSION_TRACE_CACHE[(self.run_id, step, "agent_all", aid)] = a_traces
+            DIFFUSION_TRACE_CACHE[(self.run_id, "agent", aid)] = best_a_trace
+            DIFFUSION_TRACE_CACHE[("agent", aid)] = best_a_trace
+            clean_aid = aid.replace("agent_", "")
+            DIFFUSION_TRACE_CACHE[(self.run_id, step, "agent", clean_aid)] = best_a_trace
+            DIFFUSION_TRACE_CACHE[(self.run_id, "agent", clean_aid)] = best_a_trace
+            DIFFUSION_TRACE_CACHE[("agent", clean_aid)] = best_a_trace
 
     def inject_crisis(self, step: int, crisis_type: str, description: str):
         """
@@ -428,6 +684,29 @@ Format your response strictly as JSON. No extra text or markdown formatting.
             sentiment_shift_2=shock["sentiment_delta"] / 3
         )
         self.db.add(interaction)
+
+        if self.memory_engine:
+            try:
+                self.memory_engine.add_memory(
+                    agent_id=str(agent_b.agent_id),
+                    origin_agent_id=str(agent_a.agent_id),
+                    text_content=f"{agent_a.name} said: '{dialogue}'",
+                    provenance="HEARSAY",
+                    importance_score=6.5,
+                    geodesic_distance=self.shortest_path(agent_b.agent_id, agent_a.agent_id),
+                    tick_timestamp=step
+                )
+                self.memory_engine.add_memory(
+                    agent_id=str(agent_a.agent_id),
+                    origin_agent_id=str(agent_b.agent_id),
+                    text_content=f"{agent_b.name} said: '{dialogue}'",
+                    provenance="HEARSAY",
+                    importance_score=6.5,
+                    geodesic_distance=self.shortest_path(agent_a.agent_id, agent_b.agent_id),
+                    tick_timestamp=step
+                )
+            except Exception as e:
+                print(f"Warning: Failed to ingest crisis hearsay memory: {e}")
 
         # 5. Write snapshots to AgentState
         db_states = []

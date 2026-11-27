@@ -6,6 +6,9 @@ import time
 import random
 import threading
 import hashlib
+import logging
+
+logger = logging.getLogger(__name__)
 
 try:
     from dotenv import load_dotenv
@@ -77,6 +80,7 @@ class CircuitBreaker:
             return True
 
 gemini_breaker = CircuitBreaker(failure_threshold=3, recovery_time=120)
+circuit_breaker = gemini_breaker
 
 # Tier 3 Emergency Fallback JSON (Prevents UI freeze if all APIs fail)
 EMERGENCY_MOCK_JSON = {
@@ -181,12 +185,13 @@ def call_gemini(
     prompt: str,
     system_prompt: str,
     is_json: bool = False,
-    timeout: float = 30.0,
+    timeout: float = 8.0,
     max_retries: int = 2
 ) -> str:
     """
     Invokes Google Gemini provider using Gemini 3.5 Flash Lite (gemini-3.5-flash-lite).
     Includes 1.5s rate pacing delay under GEMINI_SEMAPHORE to stay within 15 RPM limits.
+    Fails fast after 8.0s timeout and triggers circuit breaker failover to local Ollama.
     """
     gemini_key = os.getenv("GEMINI_API_KEY", GEMINI_API_KEY_DEFAULT)
     if not gemini_key:
@@ -231,6 +236,11 @@ def call_gemini(
                         continue
                     else:
                         print(f"[GEMINI CALL FAILED] Model: {model_name} | Status: {response.status_code} | Details: {response.text[:200]}")
+                        response.raise_for_status()
+                except (requests.exceptions.Timeout, requests.exceptions.ReadTimeout, requests.exceptions.HTTPError) as e:
+                    logger.warning(f"[CIRCUIT BREAKER] Cloud failed ({type(e).__name__}). Tripping to local Ollama fallback.")
+                    circuit_breaker.record_failure()
+                    return call_ollama(prompt, system_prompt, is_json=is_json)
                 except Exception as e:
                     print(f"[GEMINI CALL EXCEPTION] Model: {model_name} | Exception: {type(e).__name__}: {e}")
 
@@ -252,6 +262,11 @@ def call_gemini(
                         continue
                     else:
                         print(f"[GEMINI REST FAILED] Model: {model_name} | Status: {response.status_code} | Details: {response.text[:200]}")
+                        response.raise_for_status()
+                except (requests.exceptions.Timeout, requests.exceptions.ReadTimeout, requests.exceptions.HTTPError) as e:
+                    logger.warning(f"[CIRCUIT BREAKER] Cloud failed ({type(e).__name__}). Tripping to local Ollama fallback.")
+                    circuit_breaker.record_failure()
+                    return call_ollama(prompt, system_prompt, is_json=is_json)
                 except Exception as e:
                     print(f"[GEMINI REST EXCEPTION] Model: {model_name} | Exception: {type(e).__name__}: {e}")
 
@@ -278,16 +293,21 @@ def call_llm(
         return cached_val
 
     # 2. Try Primary Provider: Google Gemini (if Circuit Breaker is CLOSED / HALF-OPEN)
-    if gemini_breaker.is_available():
-        res_gemini = call_gemini(prompt, system_prompt, is_json=is_json)
-        if res_gemini:
-            gemini_breaker.record_success()
-            set_cached_response(cache_key, res_gemini)
-            return res_gemini
-        else:
-            gemini_breaker.record_failure()
+    if circuit_breaker.is_available():
+        try:
+            res_gemini = call_gemini(prompt, system_prompt, is_json=is_json, timeout=8.0)
+            if res_gemini:
+                circuit_breaker.record_success()
+                set_cached_response(cache_key, res_gemini)
+                return res_gemini
+            else:
+                circuit_breaker.record_failure()
+        except (requests.exceptions.Timeout, requests.exceptions.ReadTimeout, requests.exceptions.HTTPError) as e:
+            logger.warning(f"[CIRCUIT BREAKER] Cloud failed ({type(e).__name__}). Tripping to local Ollama fallback.")
+            circuit_breaker.record_failure()
+            return call_ollama(prompt, system_prompt, is_json=is_json)
     else:
-        print("[CIRCUIT BREAKER] Bypassing Gemini API (Circuit OPEN) -> Routing directly to Local Qwen3 (qwen3:8b).")
+        logger.info("[CIRCUIT BREAKER] Bypassing Gemini API (Circuit OPEN) -> Routing directly to Local Qwen3 (qwen3:8b).")
 
     # 3. Try Secondary Provider: Local Ollama (qwen3:8b)
     res_ollama = call_ollama(prompt, system_prompt, is_json=is_json)

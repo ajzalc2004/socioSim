@@ -21,18 +21,29 @@ interface PolicySandboxProps {
   policyLibrary: { [category: string]: PolicyLibraryItem[] };
   onDeployPolicy: (name: string, policyName: string, params: any) => void;
   deploying: boolean;
+  selectedLibraryPolicy?: PolicyLibraryItem | null;
 }
 
 export const PolicySandbox: React.FC<PolicySandboxProps> = ({
   presetPolicies,
   policyLibrary,
   onDeployPolicy,
-  deploying
+  deploying,
+  selectedLibraryPolicy
 }) => {
   const [viewMode, setViewMode] = useState<'levers' | 'library'>('levers');
   const [selectedPolicyName, setSelectedPolicyName] = useState<string>("Universal Basic Income");
   const [scenarioName, setScenarioName] = useState<string>("");
   const [activeCategory, setActiveCategory] = useState<string>("Economy & Taxation");
+
+  React.useEffect(() => {
+    if (selectedLibraryPolicy) {
+      setSelectedPolicyName("Custom Policy");
+      setScenarioName(`${selectedLibraryPolicy.name} Scenario`);
+      setCustomDesc(selectedLibraryPolicy.description);
+      setViewMode('levers');
+    }
+  }, [selectedLibraryPolicy]);
   const [searchQuery, setSearchQuery] = useState<string>("");
   
   // Custom slider values mapped to selected policy

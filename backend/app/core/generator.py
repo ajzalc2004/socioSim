@@ -337,3 +337,81 @@ def generate_society(run_id: int, db: Session):
         
     db.commit()
     print(f"Generated synthetic society of {len(agents)} agents with {len(edges)} social edges successfully.")
+
+    # 4. Seed Day-0 Baseline Hearsay & Direct Memories in ChromaDB Vector Engine
+    try:
+        from app.core.memory_engine import GraphAwareMemoryEngine
+        try:
+            from app.main import global_memory_engine
+            mem_engine = global_memory_engine
+        except Exception:
+            mem_engine = GraphAwareMemoryEngine()
+
+        rep_and_sample_agents = [a for a in agents if a.is_representative == 1] or agents[:30]
+        agent_by_id = {a.agent_id: a for a in agents}
+
+        # Build adjacency for fast 1-hop neighbor lookup
+        neighbors_by_agent = {}
+        for edge in edges:
+            neighbors_by_agent.setdefault(edge.source_agent_id, []).append((edge.target_agent_id, edge.edge_type))
+
+        for a in rep_and_sample_agents:
+            # 1. Direct Observation
+            mem_engine.add_memory(
+                agent_id=str(a.agent_id),
+                origin_agent_id=str(a.agent_id),
+                text_content=f"Personal Background: I am {a.name}, a {a.age}-year-old {a.occupation} living in {a.location}. Goals: {a.goals}.",
+                provenance="DIRECT_OBSERVATION",
+                importance_score=8.5,
+                geodesic_distance=0,
+                tick_timestamp=0
+            )
+            mem_engine.add_memory(
+                agent_id=str(a.agent_id),
+                origin_agent_id=str(a.agent_id),
+                text_content=f"Household Financial Reality: Monthly income is ₹{int(a.income):,} with typical living expenses in {a.location}.",
+                provenance="DIRECT_OBSERVATION",
+                importance_score=7.8,
+                geodesic_distance=0,
+                tick_timestamp=0
+            )
+
+            # 2. 1-2 Initial Neighborhood Hearsay Memories from immediate family or coworkers (d=1)
+            agent_edges = neighbors_by_agent.get(a.agent_id, [])
+            family_peers = [e for e in agent_edges if e[1] == "family"]
+            coworker_peers = [e for e in agent_edges if e[1] == "coworker"]
+            other_peers = [e for e in agent_edges if e[1] not in ("family", "coworker")]
+
+            # First hearsay: Family member or peer (d=1)
+            target_1_id, rel_1 = family_peers[0] if family_peers else (other_peers[0] if other_peers else (None, "neighbor"))
+            target_1_prof = agent_by_id.get(target_1_id) if target_1_id else None
+            name_1 = target_1_prof.name if target_1_prof else "Sunita (Family Member)"
+            orig_1 = str(target_1_id) if target_1_id else f"family_{a.agent_id}"
+
+            mem_engine.add_memory(
+                agent_id=str(a.agent_id),
+                origin_agent_id=orig_1,
+                text_content=f"{name_1} ({rel_1}) said: 'Household utility bills and grocery prices have been fluctuating; we should manage budgets carefully.'",
+                provenance="HEARSAY",
+                importance_score=7.0,
+                geodesic_distance=1,
+                tick_timestamp=0
+            )
+
+            # Second hearsay: Coworker or neighborhood peer (d=1)
+            target_2_id, rel_2 = coworker_peers[0] if coworker_peers else (other_peers[1] if len(other_peers) > 1 else (None, "coworker"))
+            target_2_prof = agent_by_id.get(target_2_id) if target_2_id else None
+            name_2 = target_2_prof.name if target_2_prof else "Ramesh (Coworker)"
+            orig_2 = str(target_2_id) if target_2_id else f"coworker_{a.agent_id}"
+
+            mem_engine.add_memory(
+                agent_id=str(a.agent_id),
+                origin_agent_id=orig_2,
+                text_content=f"{name_2} ({rel_2}) said: 'Colleagues at work mentioned that upcoming regional policy changes might alter tax slabs and subsidies.'",
+                provenance="HEARSAY",
+                importance_score=6.8,
+                geodesic_distance=1,
+                tick_timestamp=0
+            )
+    except Exception as e:
+        print(f"Warning: Failed to seed Day-0 baseline memories in ChromaDB: {e}")

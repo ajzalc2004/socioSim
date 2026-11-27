@@ -1,6 +1,7 @@
-import React from 'react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { Play, Pause, ChevronRight, TrendingUp, AlertTriangle, Users, Heart, Zap, RotateCcw } from 'lucide-react';
+import React, { useState } from 'react';
+import axios from 'axios';
+import { Play, Pause, ChevronRight, TrendingUp, AlertTriangle, Users, Heart, Zap, RotateCcw, MessageSquare, Search, Radio, RefreshCw } from 'lucide-react';
+import { API_BASE } from '../config';
 
 interface MetricPoint {
   step: number;
@@ -33,14 +34,14 @@ interface Interaction {
 
 interface DashboardProps {
   metrics: MetricPoint[];
-  agents: AgentState[];
+  agents?: AgentState[];
   interactions: Interaction[];
   isSimulating: boolean;
   onStartSimulation: () => void;
   onPauseSimulation: () => void;
   onStepSimulation: () => void;
   onResetSimulation: () => void;
-  onInjectCrisis: (type: string, desc: string) => void;
+  onInjectCrisis?: (type: string, desc: string) => void;
   activePolicyName: string;
   activePolicyParams: any;
   policyAnalysis: any;
@@ -48,39 +49,41 @@ interface DashboardProps {
 
 export const Dashboard: React.FC<DashboardProps> = ({
   metrics,
-  agents,
   interactions,
   isSimulating,
   onStartSimulation,
   onPauseSimulation,
   onStepSimulation,
   onResetSimulation,
-  onInjectCrisis,
   activePolicyName,
   activePolicyParams,
   policyAnalysis
 }) => {
-  const [crisisType, setCrisisType] = React.useState("terrorist_attack");
-  const [crisisDesc, setCrisisDesc] = React.useState("A coordinated security threat strikes local metropolitan markets, triggering lockdown protocols.");
+  const [diffusionTrace, setDiffusionTrace] = useState<any>(null);
+  const [logSearchQuery, setLogSearchQuery] = useState("");
 
-  const handleCrisisTypeChange = (type: string) => {
-    setCrisisType(type);
-    if (type === "terrorist_attack") {
-      setCrisisDesc("A coordinated security threat strikes local metropolitan markets, triggering lockdown protocols.");
-    } else if (type === "exam_leak") {
-      setCrisisDesc("Massive leakage of state exams is uncovered, triggering public outcry and student protests.");
-    } else if (type === "natural_disaster") {
-      setCrisisDesc("Extreme monsoon rainfall triggers flood damage in residential hamlets, washing away crops and assets.");
-    } else {
-      setCrisisDesc("Enter custom crisis text here...");
-    }
+  React.useEffect(() => {
+    axios.get(`${API_BASE}/api/simulation/diffusion-trace`)
+      .then(res => setDiffusionTrace(res.data))
+      .catch(err => console.debug("Trace poll:", err));
+  }, [metrics.length]);
+
+  const handleCycleDiffusion = () => {
+    axios.get(`${API_BASE}/api/simulation/diffusion-trace?cycle=true`)
+      .then(res => setDiffusionTrace(res.data))
+      .catch(err => console.debug("Trace cycle:", err));
   };
 
-  const handleInject = () => {
-    if (crisisDesc.trim()) {
-      onInjectCrisis(crisisType, crisisDesc);
-    }
-  };
+  const filteredInteractions = interactions.filter(interaction => {
+    if (!logSearchQuery.trim()) return true;
+    const q = logSearchQuery.toLowerCase();
+    return (
+      interaction.dialogue?.toLowerCase().includes(q) ||
+      interaction.agent_name_1?.toLowerCase().includes(q) ||
+      interaction.agent_name_2?.toLowerCase().includes(q) ||
+      `day ${interaction.step}`.includes(q)
+    );
+  });
 
   const latestMetric = metrics[metrics.length - 1] || {
     approval_rate: 0,
@@ -332,147 +335,131 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
-      {/* Main Panel: Charts & Feed */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Charts: 2/3 width */}
-        <div className="lg:col-span-2 p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col justify-between">
-          <div>
-            <h3 className="text-lg font-bold text-white">Societal Macro Trends</h3>
-            <p className="text-xs text-slate-400 mt-1">Timeline representation of simulation parameters</p>
-          </div>
-          
-          <div className="h-80 w-full mt-6">
-            {metrics.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={metrics} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="step" stroke="#94a3b8" tickFormatter={(tick) => `Day ${tick}`} />
-                  <YAxis stroke="#94a3b8" domain={[0, 100]} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc' }} />
-                  <Legend verticalAlign="top" height={36} />
-                  <Line type="monotone" dataKey="approval_rate" name="Approval" stroke="#0284c7" strokeWidth={2.5} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                  <Line type="monotone" dataKey="economic_stress" name="Stress" stroke="#f43f5e" strokeWidth={2.5} dot={{ r: 4 }} />
-                  <Line type="monotone" dataKey="compliance_rate" name="Compliance" stroke="#10b981" strokeWidth={2.5} dot={{ r: 4 }} />
-                  <Line type="monotone" dataKey="social_trust" name="Social Trust" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 4 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-full text-slate-500">
-                Start simulation to populate metrics charts.
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Live Logs: 1/3 width */}
-        <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg flex flex-col h-[460px]">
-          <div>
-            <h3 className="text-lg font-bold text-white">Simulation Log Feed</h3>
-            <p className="text-xs text-slate-400 mt-1">Real-time interactions and agent dialogues</p>
-          </div>
-          
-          <div className="flex-1 overflow-y-auto mt-6 space-y-4 pr-1">
-            {interactions.length > 0 ? (
-              interactions.map((interaction, i) => (
-                <div key={i} className="p-3 bg-slate-950 rounded-xl border border-slate-800/80 space-y-2">
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-semibold text-sky-400">Day {interaction.step} — Discussion</span>
-                    <span className="text-slate-500 font-mono">#{interactions.length - i}</span>
-                  </div>
-                  <p className="text-xs text-slate-300 font-medium leading-relaxed whitespace-pre-line font-mono">
-                    {interaction.dialogue}
-                  </p>
-                </div>
-              ))
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-slate-500 text-center px-4">
-                <p className="text-sm">No dialogues logged yet.</p>
-                <p className="text-xs mt-1 text-slate-600">Advance the simulation days to trigger social meetings and agent discussions.</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Crisis / Shock Event Injector */}
-      <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg">
-        <div className="mb-4">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            <Zap size={20} className="text-amber-500 animate-pulse" />
-            <span>Crisis & Shock Event Injector</span>
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">Inject a sudden societal shock event to stress-test your policy's resilience.</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
-          {/* Select Preset */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Select Crisis Type</label>
-            <select
-              value={crisisType}
-              onChange={(e) => handleCrisisTypeChange(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 px-3 py-2.5 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
-            >
-              <option value="terrorist_attack">Terrorist Attack (Security threat)</option>
-              <option value="exam_leak">Exam Paper Leakage (Institutional trust failure)</option>
-              <option value="natural_disaster">Natural Disaster (Economic damage flood)</option>
-              <option value="custom">Custom Crisis Event (Text-described shock)</option>
-            </select>
+      {/* Expanded Simulation Log Feed (Full Width & Enlarged) */}
+      <div className="p-6 md:p-8 bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col min-h-[620px]">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-5 border-b border-slate-800 gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-sky-500/10 text-sky-400 rounded-xl border border-sky-500/20">
+              <MessageSquare size={22} />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                <span>Simulation Log Feed</span>
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Real-time deliberations, inter-agent discussions, and social sentiment contagion
+              </p>
+            </div>
           </div>
 
-          {/* Description / Custom text */}
-          <div className="md:col-span-2 space-y-2 flex flex-col justify-end">
-            <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Crisis Description / Context</label>
-            <div className="flex gap-3">
+          <div className="flex items-center gap-3">
+            {/* Search filter input */}
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
-                disabled={crisisType !== "custom"}
-                value={crisisDesc}
-                onChange={(e) => setCrisisDesc(e.target.value)}
-                className="flex-1 bg-slate-950 border border-slate-805 px-4 py-2.5 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono disabled:opacity-50"
+                placeholder="Search dialogues..."
+                value={logSearchQuery}
+                onChange={(e) => setLogSearchQuery(e.target.value)}
+                className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500 font-mono w-48 sm:w-64"
               />
-              <button
-                onClick={handleInject}
-                className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition-all shadow-md active:scale-95 whitespace-nowrap"
-              >
-                Inject Shock
-              </button>
+            </div>
+
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-400">
+              <Radio size={14} className="text-emerald-400 animate-pulse" />
+              <span>{interactions.length} Interactions</span>
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Agents Snapshot Grid */}
-      <div className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg">
-        <div className="mb-4">
-          <h3 className="text-lg font-bold text-white">Citizen Quick Panel</h3>
-          <p className="text-xs text-slate-400 mt-1">Snapshot of current agent stress and approval stances</p>
-        </div>
         
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {agents.slice(0, 6).map((agent) => (
-            <div key={agent.agent_id} className="p-4 bg-slate-950 rounded-xl border border-slate-800 flex items-start gap-4">
-              <div className="flex-1 min-w-0">
-                <h4 className="text-sm font-bold text-white truncate">{agent.name}</h4>
-                <p className="text-xs text-slate-400 truncate">{agent.occupation}</p>
-                <p className="text-xs text-slate-300 italic mt-2 line-clamp-2">"{agent.opinion}"</p>
+        <div className="flex-1 overflow-y-auto mt-6 space-y-4 pr-1 min-h-[460px] max-h-[700px]">
+          {/* Peer Influence Event Highlight */}
+          {diffusionTrace && (
+            <div className="p-5 bg-gradient-to-r from-sky-950/80 via-indigo-950/70 to-slate-900 border border-sky-500/40 rounded-2xl space-y-3 shadow-lg shadow-sky-950/40">
+              <div className="flex flex-wrap justify-between items-center text-xs gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[10px] font-bold uppercase tracking-wider flex items-center gap-2 font-mono">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    Active Peer Influence Event
+                  </span>
+                  <button
+                    onClick={handleCycleDiffusion}
+                    title="Cycle through active peer influence events from this round"
+                    className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-800 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 transition flex items-center gap-1.5 shadow"
+                  >
+                    <RefreshCw size={12} />
+                    <span>Cycle ({diffusionTrace.event_index || 1}/{diffusionTrace.total_events || 1})</span>
+                  </button>
+                </div>
+                <span className="text-sky-300 font-mono text-xs font-bold px-2 py-0.5 bg-sky-900/40 rounded-lg border border-sky-700/40">
+                  {diffusionTrace.edge_metadata?.edge_type ? diffusionTrace.edge_metadata.edge_type.toUpperCase() : "COWORKER"} (Weight = {diffusionTrace.edge_metadata?.effective_weight?.toFixed(3) || "0.520"})
+                </span>
               </div>
-              <div className="flex flex-col gap-2 text-right">
-                <div className="text-xs">
-                  <span className="text-slate-400 mr-1">Stress:</span>
-                  <span className={`font-semibold font-mono ${agent.stress > 60 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                    {agent.stress.toFixed(0)}%
+
+              <div className="text-sm font-semibold text-white flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-amber-400 font-bold">{diffusionTrace.influencer?.name || "Dr. Suresh Iyer"}</span>
+                <span className="text-slate-400 font-normal">persuaded</span>
+                <span className="text-sky-400 font-bold">{diffusionTrace.recipient?.name || "Kavita Rao"}</span>
+                <div className="inline-flex items-center gap-2 font-mono text-xs ml-2">
+                  <span className="text-slate-400">Stance:</span>
+                  <span className="text-slate-300 font-semibold">{Number(diffusionTrace.recipient?.pre_stance ?? 35.0).toFixed(1)}</span>
+                  <span className="text-slate-500">➔</span>
+                  <span className="text-white font-bold">{Number(diffusionTrace.recipient?.post_stance ?? 47.5).toFixed(1)}</span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold text-xs border border-emerald-500/30">
+                    Δ {Number(diffusionTrace.recipient?.delta ?? 12.5) >= 0 ? `+${Number(diffusionTrace.recipient?.delta ?? 12.5).toFixed(1)}` : Number(diffusionTrace.recipient?.delta ?? 12.5).toFixed(1)}
                   </span>
                 </div>
-                <div className="text-xs">
-                  <span className="text-slate-400 mr-1">Approve:</span>
-                  <span className={`font-semibold font-mono ${agent.approval > 50 ? 'text-sky-400' : 'text-slate-400'}`}>
-                    {agent.approval.toFixed(0)}%
-                  </span>
-                </div>
               </div>
+
+              {diffusionTrace.dialogue && (
+                <p className="text-xs text-slate-200 font-mono leading-relaxed bg-slate-950/90 p-4 rounded-xl border border-slate-800 whitespace-pre-line">
+                  "{diffusionTrace.dialogue}"
+                </p>
+              )}
             </div>
-          ))}
+          )}
+
+          {filteredInteractions.length > 0 ? (
+            filteredInteractions.map((interaction, i) => (
+              <div key={i} className="p-4 bg-slate-950 rounded-xl border border-slate-800/80 hover:border-slate-700 transition space-y-2.5">
+                <div className="flex justify-between items-center text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 bg-sky-500/10 text-sky-400 border border-sky-500/20 rounded-md font-bold text-[11px] font-mono">
+                      Day {interaction.step}
+                    </span>
+                    <span className="font-semibold text-slate-300">
+                      {interaction.agent_name_1 && interaction.agent_name_2 ? (
+                        <>
+                          <span className="text-sky-300">{interaction.agent_name_1}</span>
+                          <span className="text-slate-500 mx-1.5 font-normal">in conversation with</span>
+                          <span className="text-indigo-300">{interaction.agent_name_2}</span>
+                        </>
+                      ) : (
+                        <span className="text-sky-400">Citizen Deliberation</span>
+                      )}
+                    </span>
+                  </div>
+                  <span className="text-slate-500 font-mono text-[11px]">#{interactions.length - i}</span>
+                </div>
+                <p className="text-xs text-slate-300 font-medium leading-relaxed whitespace-pre-line font-mono pl-3 border-l-2 border-slate-800">
+                  {interaction.dialogue}
+                </p>
+              </div>
+            ))
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20 text-slate-500 text-center px-4">
+              <MessageSquare size={36} className="text-slate-700 mb-3" />
+              <p className="text-base font-semibold text-slate-400">
+                {logSearchQuery.trim() ? "No matching dialogues found." : "No dialogues logged yet."}
+              </p>
+              <p className="text-xs mt-1 text-slate-600 max-w-md">
+                {logSearchQuery.trim() 
+                  ? "Try clearing your search query to see all logs."
+                  : "Advance or play the simulation to watch citizens meet, discuss policy impacts, and influence each other's opinions."}
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,11 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { LayoutDashboard, Users, Sliders, GitCompare, Landmark, Network } from 'lucide-react';
+import { LayoutDashboard, Users, Sliders, Landmark, Network, BookOpen, RefreshCw } from 'lucide-react';
 import { Dashboard } from './components/Dashboard';
 import { AgentNetwork } from './components/AgentNetwork';
 import { PolicySandbox } from './components/PolicySandbox';
-import { ScenarioComparison } from './components/ScenarioComparison';
+import { PolicyLibraryView } from './components/PolicyLibraryView';
 import { Network3DView } from './components/Network3DView';
+import { API_BASE } from './config';
+import { PREBUILT_POLICY_LIBRARY } from './data/policyLibraryData';
+import type { PolicyLibraryItem } from './data/policyLibraryData';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -18,6 +21,13 @@ export default function App() {
   const [agents, setAgents] = useState<any[]>([]);
   const [interactions, setInteractions] = useState<any[]>([]);
   
+  // Policy library & sandbox selection bridge
+  const [selectedLibraryPolicy, setSelectedLibraryPolicy] = useState<PolicyLibraryItem | null>(null);
+
+  // Backend status monitor
+  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+  const [checkingBackend, setCheckingBackend] = useState<boolean>(false);
+
   // Simulation play state
   const [isSimulating, setIsSimulating] = useState(false);
   const [isStepping, setIsStepping] = useState(false);
@@ -34,10 +44,24 @@ export default function App() {
     isSteppingRef.current = isStepping;
   }, [isStepping]);
 
+  // Check backend health
+  const checkHealth = async () => {
+    setCheckingBackend(true);
+    try {
+      await axios.get(`${API_BASE}/api/health`, { timeout: 3000 });
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+    } finally {
+      setCheckingBackend(false);
+    }
+  };
+
   // Fetch list of all simulations
   const fetchSimulations = (selectFirst: boolean = false) => {
-    axios.get('http://localhost:8000/api/simulations')
+    axios.get(`${API_BASE}/api/simulations`)
       .then(response => {
+        setBackendOnline(true);
         setSimulationList(response.data);
         if (response.data.length > 0) {
           if (selectFirst || !selectedRunId) {
@@ -45,43 +69,51 @@ export default function App() {
           }
         }
       })
-      .catch(err => console.error("Error loading runs:", err));
+      .catch(err => {
+        console.error("Error loading runs:", err);
+        setBackendOnline(false);
+      });
   };
 
-  // Fetch static preset policies
+  // Preset policies and comprehensive policy library
   const [presetPolicies, setPresetPolicies] = useState<any[]>([]);
-  const [policyLibrary, setPolicyLibrary] = useState<any>({});
+  const [policyLibrary, setPolicyLibrary] = useState<{ [category: string]: PolicyLibraryItem[] }>(PREBUILT_POLICY_LIBRARY);
+
   useEffect(() => {
-    axios.get('http://localhost:8000/api/policies')
+    checkHealth();
+
+    axios.get(`${API_BASE}/api/policies`)
       .then(response => setPresetPolicies(response.data))
       .catch(err => console.error("Error fetching presets:", err));
-    axios.get('http://localhost:8000/api/policy-library')
-      .then(response => setPolicyLibrary(response.data))
+
+    axios.get(`${API_BASE}/api/policy-library`)
+      .then(response => {
+        if (response.data && Object.keys(response.data).length > 0) {
+          setPolicyLibrary(response.data);
+        }
+      })
       .catch(err => console.error("Error fetching policy library:", err));
+
     fetchSimulations(true);
   }, []);
 
   // Fetch current simulation state when selected run changes
   useEffect(() => {
     if (selectedRunId) {
-      // Find run metadata
       const runMeta = simulationList.find(r => r.id === selectedRunId);
       if (runMeta) {
         setCurrentRun(runMeta);
       }
       
-      // Load metrics
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/metrics`)
+      axios.get(`${API_BASE}/api/simulations/${selectedRunId}/metrics`)
         .then(res => setMetrics(res.data))
         .catch(err => console.error(err));
 
-      // Load agents (only representative agents for list selectors and quick views)
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agents?representative_only=true`)
+      axios.get(`${API_BASE}/api/simulations/${selectedRunId}/agents?representative_only=true`)
         .then(res => setAgents(res.data))
         .catch(err => console.error(err));
 
-      // Load interactions
-      axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/interactions`)
+      axios.get(`${API_BASE}/api/simulations/${selectedRunId}/interactions`)
         .then(res => setInteractions(res.data))
         .catch(err => console.error(err));
     }
@@ -117,20 +149,18 @@ export default function App() {
     isSteppingRef.current = true;
 
     try {
-      await axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/step`);
+      await axios.post(`${API_BASE}/api/simulations/${selectedRunId}/step`);
       
-      // Refresh runs data (updating step counts) and reload run data
-      const listRes = await axios.get('http://localhost:8000/api/simulations');
+      const listRes = await axios.get(`${API_BASE}/api/simulations`);
       setSimulationList(listRes.data);
 
-      // Fetch fresh metrics, agents, and interactions immediately for real-time UI updates
-      const metricsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/metrics`);
+      const metricsRes = await axios.get(`${API_BASE}/api/simulations/${selectedRunId}/metrics`);
       setMetrics(metricsRes.data);
 
-      const agentsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agents?representative_only=true`);
+      const agentsRes = await axios.get(`${API_BASE}/api/simulations/${selectedRunId}/agents?representative_only=true`);
       setAgents(agentsRes.data);
 
-      const interactionsRes = await axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/interactions`);
+      const interactionsRes = await axios.get(`${API_BASE}/api/simulations/${selectedRunId}/interactions`);
       setInteractions(interactionsRes.data);
     } catch (err) {
       console.error("Step progression error:", err);
@@ -143,12 +173,12 @@ export default function App() {
 
   const handleInjectCrisis = (type: string, desc: string) => {
     if (!selectedRunId) return;
-    axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/crisis`, {
+    axios.post(`${API_BASE}/api/simulations/${selectedRunId}/crisis`, {
       crisis_type: type,
       description: desc
     })
       .then(() => {
-        axios.get('http://localhost:8000/api/simulations')
+        axios.get(`${API_BASE}/api/simulations`)
           .then(res => {
             setSimulationList(res.data);
           });
@@ -160,24 +190,22 @@ export default function App() {
     if (!selectedRunId) return;
     setIsSimulating(false);
     
-    axios.post(`http://localhost:8000/api/simulations/${selectedRunId}/reset`)
+    axios.post(`${API_BASE}/api/simulations/${selectedRunId}/reset`)
       .then(() => {
-        // Refresh simulation list
-        axios.get('http://localhost:8000/api/simulations')
+        axios.get(`${API_BASE}/api/simulations`)
           .then(res => {
             setSimulationList(res.data);
           });
           
-        // Fetch fresh Day 0 metrics, agents, and interactions immediately
-        axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/metrics`)
+        axios.get(`${API_BASE}/api/simulations/${selectedRunId}/metrics`)
           .then(res => setMetrics(res.data))
           .catch(err => console.error(err));
           
-        axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/agents?representative_only=true`)
+        axios.get(`${API_BASE}/api/simulations/${selectedRunId}/agents?representative_only=true`)
           .then(res => setAgents(res.data))
           .catch(err => console.error(err));
 
-        axios.get(`http://localhost:8000/api/simulations/${selectedRunId}/interactions`)
+        axios.get(`${API_BASE}/api/simulations/${selectedRunId}/interactions`)
           .then(res => setInteractions(res.data))
           .catch(err => console.error(err));
       })
@@ -187,7 +215,7 @@ export default function App() {
   // Deploy new policy
   const handleDeployPolicy = (name: string, policyName: string, params: any) => {
     setDeploying(true);
-    axios.post('http://localhost:8000/api/simulations', {
+    axios.post(`${API_BASE}/api/simulations`, {
       name,
       policy_name: policyName,
       policy_params: params
@@ -204,18 +232,26 @@ export default function App() {
       });
   };
 
+  // Switch to Sandbox with policy loaded
+  const handleSelectPolicyForSandbox = (policy: PolicyLibraryItem) => {
+    setSelectedLibraryPolicy(policy);
+    setActiveTab('policies');
+  };
+
+  const totalPolicyCount = Object.values(policyLibrary || {}).reduce((acc, list) => acc + list.length, 0);
+
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
       {/* Sidebar navigation */}
       <aside className="w-64 bg-slate-900 border-r border-slate-800 shrink-0 flex flex-col justify-between p-6">
-        <div className="space-y-8">
+        <div className="space-y-7">
           {/* Brand Logo */}
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-sky-600 text-white rounded-xl shadow-md shadow-sky-900/30">
               <Landmark size={22} />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-white leading-none">SocioSim</h1>
+              <h1 className="text-lg font-bold tracking-tight text-white leading-none">KRATOS</h1>
               <span className="text-[10px] font-bold text-sky-400 tracking-widest uppercase">Policy Simulator</span>
             </div>
           </div>
@@ -232,6 +268,25 @@ export default function App() {
             >
               <LayoutDashboard size={18} />
               <span>Control Panel</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('library')}
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                activeTab === 'library'
+                  ? 'bg-sky-600 text-white shadow-lg shadow-sky-900/25'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <BookOpen size={18} />
+                <span>Policy Library</span>
+              </div>
+              <span className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded ${
+                activeTab === 'library' ? 'bg-sky-500 text-white' : 'bg-slate-800 text-sky-400'
+              }`}>
+                {totalPolicyCount}
+              </span>
             </button>
 
             <button
@@ -258,17 +313,7 @@ export default function App() {
               <span>Policy Sandbox</span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('compare')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
-                activeTab === 'compare'
-                  ? 'bg-sky-600 text-white shadow-lg shadow-sky-900/25'
-                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
-              }`}
-            >
-              <GitCompare size={18} />
-              <span>Compare runs</span>
-            </button>
+
 
             <button
               onClick={() => setActiveTab('network3d')}
@@ -284,23 +329,56 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom selector: Simulation Run */}
-        <div className="space-y-2 pt-6 border-t border-slate-800">
-          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Active Simulation Run</label>
-          <select
-            value={selectedRunId || ""}
-            onChange={(e) => {
-              setIsSimulating(false);
-              setSelectedRunId(Number(e.target.value));
-            }}
-            className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
-          >
-            {simulationList.map((sim) => (
-              <option key={sim.id} value={sim.id}>
-                {sim.name} (Day {sim.steps})
-              </option>
-            ))}
-          </select>
+        {/* Bottom Section: Active Run + Backend Status */}
+        <div className="space-y-4 pt-6 border-t border-slate-800">
+          {/* Active Simulation Run Selector */}
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Active Simulation Run</label>
+            <select
+              value={selectedRunId || ""}
+              onChange={(e) => {
+                setIsSimulating(false);
+                setSelectedRunId(Number(e.target.value));
+              }}
+              className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
+            >
+              {simulationList.length === 0 ? (
+                <option value="">No runs created yet</option>
+              ) : (
+                simulationList.map((sim) => (
+                  <option key={sim.id} value={sim.id}>
+                    {sim.name} (Day {sim.steps})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
+          {/* Backend Status Badge */}
+          <div className="p-3 bg-slate-950 rounded-xl border border-slate-850 flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full ${
+                backendOnline === true ? 'bg-emerald-500 shadow shadow-emerald-500/50' :
+                backendOnline === false ? 'bg-rose-500' : 'bg-amber-500 animate-pulse'
+              }`} />
+              <div className="font-mono text-[11px]">
+                <div className="text-white font-semibold">
+                  {backendOnline === true ? 'Backend Online' :
+                   backendOnline === false ? 'Backend Offline' : 'Connecting...'}
+                </div>
+                <div className="text-slate-500 text-[10px]">Port 8001</div>
+              </div>
+            </div>
+
+            <button
+              onClick={() => { checkHealth(); fetchSimulations(); }}
+              disabled={checkingBackend}
+              title="Refresh connection"
+              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            >
+              <RefreshCw size={13} className={checkingBackend ? 'animate-spin' : ''} />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -323,6 +401,15 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'library' && (
+          <PolicyLibraryView
+            policyLibrary={policyLibrary}
+            onSelectPolicyForSandbox={handleSelectPolicyForSandbox}
+            onDeployPolicy={handleDeployPolicy}
+            deploying={deploying}
+          />
+        )}
+
         {activeTab === 'agents' && (
           <AgentNetwork
             agents={agents}
@@ -336,14 +423,11 @@ export default function App() {
             policyLibrary={policyLibrary}
             onDeployPolicy={handleDeployPolicy}
             deploying={deploying}
+            selectedLibraryPolicy={selectedLibraryPolicy}
           />
         )}
 
-        {activeTab === 'compare' && (
-          <ScenarioComparison
-            simulationList={simulationList}
-          />
-        )}
+
 
         {activeTab === 'network3d' && (
           <Network3DView
